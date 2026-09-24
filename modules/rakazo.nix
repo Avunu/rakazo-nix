@@ -7,28 +7,428 @@
 let
   cfg = config.services.rakazo;
   podman = config.virtualisation.podman;
+  docker = config.virtualisation.docker.package;
+  inherit (lib) mkOption types;
+
+  secretsPath = if cfg.secretsFile == null then "${cfg.stateDir}/secrets.env" else cfg.secretsFile;
+  # Upstream's api and worker load `env_file: .env` from the project
+  # directory, so the settings and secrets are joined into this root-only file
+  # before every start. It lives in stateDir, never the store.
+  projectDir = "${cfg.stateDir}/compose";
+  envFile = "${projectDir}/.env";
+  webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
+
+  # Non-secret settings, in upstream's variable names. Secrets never go here:
+  # this file is in the world-readable store.
+  settings = {
+    RAKAZO_IMAGE_TAG = cfg.imageTag;
+    RAKAZO_COMPUTER_IMAGE_TAG = cfg.computerImageTag;
+    RAKAZO_WEB_PORT = toString cfg.webPort;
+    RAKAZO_API_PORT = toString cfg.apiPort;
+    # Compose's defaults for these assume port 5173; follow webPort instead.
+    BETTER_AUTH_URL = webOrigin;
+    WEB_ORIGIN = webOrigin;
+    API_URL = webOrigin;
+    RAKAZO_COMPUTER_MEMORY = cfg.computer.memory;
+    RAKAZO_COMPUTER_CPUS = toString cfg.computer.cpus;
+    RAKAZO_COMPUTER_PIDS_LIMIT = toString cfg.computer.pidsLimit;
+    SIGNUPS_ENABLED = lib.boolToString cfg.signups.enable;
+    SIGNUP_ALLOWLIST = lib.concatStringsSep "," cfg.signups.allowlist;
+  }
+  // lib.optionalAttrs (cfg.localModels != null) {
+    RAKAZO_LOCAL_MODELS = lib.concatStringsSep "," cfg.localModels.models;
+    RAKAZO_LOCAL_MODELS_URL = cfg.localModels.url;
+    RAKAZO_LOCAL_CONTEXT_WINDOW = toString cfg.localModels.contextWindow;
+    RAKAZO_LOCAL_MAX_TOKENS = toString cfg.localModels.maxTokens;
+    RAKAZO_LOCAL_VISION_MODELS = lib.concatStringsSep "," cfg.localModels.visionModels;
+  }
+  // cfg.extraSettings;
+
+  settingsFile = pkgs.writeText "rakazo-settings.env" (
+    lib.concatStrings (lib.mapAttrsToList (k: v: "${k}=${v}\n") settings)
+  );
+
+  rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
+
+  rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix {
+    inherit rakazo-secrets;
+    inherit (cfg)
+      webPort
+      apiPort
+      imageTag
+      computerImageTag
+      ;
+    secretsFile = secretsPath;
+    backupDir = if cfg.backup.enable then cfg.backup.dir else "";
+  };
+
+  compose = lib.escapeShellArgs [
+    "${docker}/bin/docker"
+    "compose"
+    "--project-name"
+    "rakazo"
+    "--project-directory"
+    projectDir
+    "--file"
+    "${cfg.composeFile}"
+    "--env-file"
+    envFile
+  ];
+
+  # Validates (and, when the module manages them, first generates) the
+  # secrets, then writes the env file Compose reads: settings, then secrets,
+  # then the OpenRouter key read from its file.
+  prepare = pkgs.writeShellApplication {
+    name = "rakazo-prepare";
+    runtimeInputs = [
+      pkgs.coreutils
+      rakazo-secrets
+    ];
+    text = ''
+      rakazo-secrets ${
+        if cfg.secretsFile == null then "generate" else "validate"
+      } ${lib.escapeShellArg secretsPath}
+      ${lib.optionalString (cfg.openrouterKeyFile != null) ''
+        key=${lib.escapeShellArg cfg.openrouterKeyFile}
+        [ -s "$key" ] || { echo "rakazo: openrouterKeyFile $key is missing or empty" >&2; exit 1; }
+      ''}
+      install -d -m 700 ${lib.escapeShellArg projectDir}
+      tmp=$(mktemp ${lib.escapeShellArg projectDir}/.env.XXXXXX)
+      trap 'rm -f "$tmp"' EXIT
+      {
+        cat ${settingsFile}
+        cat ${lib.escapeShellArg secretsPath}
+        echo
+        ${lib.optionalString (cfg.openrouterKeyFile != null) ''
+          printf 'OPENROUTER_API_KEY=%s\n' "$(tr -d '\r\n' <"$key")"
+        ''}
+      } >"$tmp"
+      mv "$tmp" ${lib.escapeShellArg envFile}
+      trap - EXIT
+    '';
+  };
+
+  # Pull before touching anything, so a failed pull leaves the running stack
+  # alone. Tags are commit-pinned, so images already present are never
+  # re-pulled; a rollback starts from the local cache.
+  up = pkgs.writeShellScript "rakazo-up" ''
+    set -eu
+    ${compose} pull --policy missing --quiet
+    ${compose} up --detach --wait --wait-timeout ${toString cfg.startTimeout} --pull never
+    # web has no health check, so --wait returns once it runs, a moment
+    # before it serves. Report started only when the UI answers.
+    for _ in $(seq ${toString cfg.startTimeout}); do
+      ${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 5 ${webOrigin}/ 2>/dev/null && exit 0
+      sleep 1
+    done
+    echo "rakazo: the web UI at ${webOrigin} did not answer within ${toString cfg.startTimeout}s" >&2
+    exit 1
+  '';
+
+  wrapper = pkgs.writeShellApplication {
+    name = "rakazo";
+    text = ''
+      if [ "$(id -u)" -ne 0 ]; then
+        echo "rakazo needs root: Compose reads the secrets in ${secretsPath}." >&2
+        echo "Run it with sudo, for example: sudo rakazo ''${*:-ps}" >&2
+        exit 1
+      fi
+      ${prepare}/bin/rakazo-prepare >&2
+      exec ${compose} "$@"
+    '';
+  };
+
+  backup = pkgs.writeShellApplication {
+    name = "rakazo-backup";
+    runtimeInputs = with pkgs; [
+      coreutils
+      findutils
+      gnutar
+      gzip
+    ];
+    text = ''
+      dir=${lib.escapeShellArg cfg.backup.dir}
+      stamp=$(date -u +%Y%m%dT%H%M%SZ)
+      # Written under a dot name and renamed at the end, so a failure never
+      # leaves something that looks like a finished backup.
+      tmp="$dir/.partial-$stamp"
+      trap 'rm -rf -- "$tmp"' EXIT
+      find "$dir" -mindepth 1 -maxdepth 1 -name '.partial-*' -exec rm -rf -- {} +
+      install -d -m 700 "$tmp"
+
+      ${prepare}/bin/rakazo-prepare
+      ${compose} exec -T postgres sh -c \
+        'pg_dump --format=custom --no-owner --no-privileges -U "$POSTGRES_USER" "$POSTGRES_DB"' \
+        >"$tmp/rakazo.dump"
+      ${compose} exec -T postgres pg_restore --list <"$tmp/rakazo.dump" >/dev/null
+
+      # Read the volume from the host: bot homes are root-only files that the
+      # cap-dropped app containers can't read. The project name is fixed, so
+      # the volume name is too.
+      appdata=$(${docker}/bin/docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
+      # Bots write while this runs; tar exits 1 for "file changed as we read
+      # it", which still yields a usable archive. Only 2 is fatal.
+      rc=0
+      tar -czf "$tmp/appdata.tgz" --numeric-owner -C "$appdata" . || rc=$?
+      if [ "$rc" -gt 1 ]; then
+        echo "rakazo-backup: archiving $appdata failed (tar exit $rc)" >&2
+        exit 1
+      fi
+      tar -tzf "$tmp/appdata.tgz" >/dev/null
+
+      (cd "$tmp" && sha256sum rakazo.dump appdata.tgz >SHA256SUMS)
+      chmod 600 "$tmp"/*
+      mv "$tmp" "$dir/$stamp"
+      trap - EXIT
+
+      # -mtime +N matches N+1 or more whole days.
+      find "$dir" -mindepth 1 -maxdepth 1 -type d -name '2*' -mtime "+$((${toString cfg.backup.keepDays} - 1))" \
+        -exec rm -rf -- {} +
+      echo "rakazo-backup: wrote $dir/$stamp"
+    '';
+  };
+
+  rakazo-update = pkgs.callPackage ../pkgs/rakazo-update.nix { };
+
+  absolutePath = types.addCheck types.str (lib.hasPrefix "/") // {
+    description = "absolute path (as a string, so the file is not copied into the Nix store)";
+  };
 in
 {
   options.services.rakazo = {
     enable = lib.mkEnableOption "Rakazo's published-images stack on real Docker";
 
-    upstream = lib.mkOption {
-      type = lib.types.attrs;
+    upstream = mkOption {
+      type = types.attrs;
       description = ''
         Upstream Rakazo source at the pinned commit: a flake input with
-        `outPath` and `rev`. The flake sets it from its `rakazo` input, so a
-        consumer updates it with `nix flake update rakazo`.
+        `outPath` and `rev`. The flake sets it from its `rakazo` input; move it
+        with `rakazo-update`.
       '';
     };
 
-    dockerUsers = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
+    stateDir = mkOption {
+      type = absolutePath;
+      default = "/var/lib/rakazo";
+      description = ''
+        Holds the generated secrets file and the env file Compose reads. The
+        database and app data live in Docker volumes (`rakazo_pgdata`,
+        `rakazo_appdata`), not here.
+      '';
+    };
+
+    imageTag = mkOption {
+      type = types.str;
+      default =
+        if cfg.upstream ? rev then
+          "sha-${cfg.upstream.rev}"
+        else
+          throw ''
+            services.rakazo.upstream has no `rev` (a local checkout?), so the
+            image tag can't be derived from it. Set services.rakazo.imageTag
+            to a published tag such as "sha-<40-character commit>".
+          '';
+      defaultText = lib.literalExpression ''"sha-''${config.services.rakazo.upstream.rev}"'';
+      description = ''
+        Tag of `ghcr.io/elie222/rakazo/app`. Upstream tags every main build
+        with its full commit, so the default runs exactly the locked commit.
+        Never use `edge`: it moves with every merge.
+      '';
+    };
+
+    computerImageTag = mkOption {
+      type = types.str;
+      default = cfg.imageTag;
+      defaultText = lib.literalExpression "config.services.rakazo.imageTag";
+      description = "Tag of `ghcr.io/elie222/rakazo/computer`, the bot desktop image.";
+    };
+
+    composeFile = mkOption {
+      type = types.either types.path types.str;
+      default = "${cfg.upstream}/infra/compose/docker-compose.images.yml";
+      defaultText = lib.literalExpression ''"''${config.services.rakazo.upstream}/infra/compose/docker-compose.images.yml"'';
+      description = "Compose file to run. Defaults to upstream's published-images stack at the pinned commit.";
+    };
+
+    webPort = mkOption {
+      type = types.port;
+      default = 5173;
+      description = "Port of the web UI. It is always bound to 127.0.0.1 only.";
+    };
+
+    apiPort = mkOption {
+      type = types.port;
+      default = 3100;
+      description = "Port of the API (used by `rakazo-check`). Always bound to 127.0.0.1 only.";
+    };
+
+    startTimeout = mkOption {
+      type = types.ints.positive;
+      default = 300;
+      description = ''
+        Seconds a start or reload waits for every container to report healthy
+        before the unit is marked failed. Image pulls happen before this.
+      '';
+    };
+
+    computer = {
+      memory = mkOption {
+        type = types.str;
+        default = "1536m";
+        example = "2g";
+        description = ''
+          Memory cap per bot computer, which also caps swap. Upstream's default
+          is `2g`; this is lower so a few bots leave room on the workstation.
+          `none` removes the cap.
+        '';
+      };
+      cpus = mkOption {
+        type = types.oneOf [
+          types.ints.positive
+          types.float
+          types.str
+        ];
+        default = 2;
+        description = "CPU cores per bot computer (fractions allowed). `none` removes the cap.";
+      };
+      pidsLimit = mkOption {
+        type = types.either types.ints.positive types.str;
+        default = 2048;
+        description = "Process limit per bot computer. `none` removes the cap.";
+      };
+    };
+
+    secretsFile = mkOption {
+      type = types.nullOr absolutePath;
+      default = null;
+      example = "/run/secrets/rakazo.env";
+      description = ''
+        An env file you manage (for example with sops-nix or agenix) holding
+        POSTGRES_PASSWORD, BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex),
+        SCREEN_PROXY_SECRET and SANDBOX_SUPERVISOR_TOKEN. It must be
+        root-owned and mode 600. The module only checks it.
+
+        When null, the module creates `''${stateDir}/secrets.env` on first
+        start and fills in any missing secret, never changing one that is set.
+      '';
+    };
+
+    openrouterKeyFile = mkOption {
+      type = types.nullOr absolutePath;
+      default = null;
+      example = "/var/lib/rakazo/openrouter-key";
+      description = ''
+        File containing an OpenRouter API key, used as the deployment-wide
+        default model. It is read when the service starts, so it never enters
+        the Nix store. Keep it root-only.
+      '';
+    };
+
+    localModels = mkOption {
+      default = null;
+      description = "An OpenAI-compatible server you run (Ollama, llama.cpp, LM Studio...) offered to every user.";
+      type = types.nullOr (
+        types.submodule {
+          options = {
+            models = mkOption {
+              type = types.nonEmptyListOf types.str;
+              example = [ "qwen3:4b" ];
+              description = "Model ids the server offers.";
+            };
+            url = mkOption {
+              type = types.str;
+              example = "http://192.168.1.10:11434/v1";
+              description = ''
+                Base URL, as seen from inside the containers. 127.0.0.1 there
+                is the container itself, so use an address of this machine
+                that containers can reach, such as its LAN IP.
+              '';
+            };
+            contextWindow = mkOption {
+              type = types.ints.positive;
+              default = 32768;
+              description = "Context window of the models, in tokens.";
+            };
+            maxTokens = mkOption {
+              type = types.ints.positive;
+              default = 4096;
+              description = "Maximum tokens per reply.";
+            };
+            visionModels = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              description = "Model ids from `models` that accept images (needed for screenshot tools).";
+            };
+          };
+        }
+      );
+    };
+
+    signups = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Whether new users may sign up. The first user to register becomes
+          the deployment owner. Rakazo reads this only on the API's very first
+          start and stores it; changing it later has no effect (use the admin
+          settings in the UI instead).
+        '';
+      };
+      allowlist = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [
+          "you@example.com"
+          "@example.com"
+        ];
+        description = ''
+          Emails or `@domain`s allowed to sign up. Like `signups.enable`, it is
+          only read on the API's first start. A non-empty list makes users
+          verify their email, which needs SMTP, so leave it empty on a
+          loopback-only install.
+        '';
+      };
+    };
+
+    extraSettings = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        SANDBOX_IDLE_MS = "300000";
+      };
+      description = ''
+        More non-secret upstream variables. They are written to the Nix store,
+        so never put a key or password here.
+      '';
+    };
+
+    dockerUsers = mkOption {
+      type = types.listOf types.str;
       default = [ ];
       example = [ "alice" ];
       description = ''
         Users added to the `docker` group. The group is root-equivalent:
         its members can start privileged containers.
       '';
+    };
+
+    backup = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Daily local backups of the database and app data.";
+      };
+      dir = mkOption {
+        type = absolutePath;
+        default = "/var/backups/rakazo";
+        description = "Where backups go, one timestamped root-only folder per run.";
+      };
+      keepDays = mkOption {
+        type = types.ints.positive;
+        default = 7;
+        description = "Backups older than this many days are deleted.";
+      };
     };
   };
 
@@ -46,15 +446,77 @@ in
       # no-new-privileges by default, and kernel NAT instead of the
       # userland proxy.
       daemon.settings = lib.importJSON "${cfg.upstream}/infra/compose/docker-daemon.json";
+      # Never prune: rollback relies on the previous images still being here.
+      autoPrune.enable = lib.mkDefault false;
     };
 
     users.groups.docker.members = cfg.dockerUsers;
 
-    environment.systemPackages = [ (pkgs.callPackage ../pkgs/rakazo-check.nix { }) ];
+    environment.systemPackages = [
+      rakazo-check
+      wrapper
+      rakazo-update
+    ];
 
-    # nixpkgs already rejects Podman's socket next to Docker, but its message
-    # doesn't say who needs Docker. Name the option to flip instead.
+    # 0755 so rakazo-check can see the secrets file's owner and mode without
+    # root; the file itself is 0600.
+    systemd.tmpfiles.rules = [
+      "d ${cfg.stateDir} 0755 root root -"
+    ]
+    ++ lib.optional cfg.backup.enable "d ${cfg.backup.dir} 0755 root root -";
+
+    systemd.services.rakazo = {
+      description = "Rakazo (published-images Docker Compose stack)";
+      requires = [ "docker.service" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "docker.service"
+        "network-online.target"
+      ];
+      wantedBy = [ "multi-user.target" ];
+      # A new tag, setting or Compose file changes this unit's scripts. A
+      # restart would run `down` first, so a failed pull would leave nothing
+      # running; a reload pulls first and recreates only what changed.
+      reloadIfChanged = true;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStartPre = "${prepare}/bin/rakazo-prepare";
+        ExecStart = up;
+        ExecReload = [
+          "${prepare}/bin/rakazo-prepare"
+          up
+        ];
+        # No -v: stopping never deletes the database or app data.
+        ExecStop = "${compose} down";
+        # Covers first-time image pulls (several GB) plus startTimeout.
+        TimeoutStartSec = "30min";
+        TimeoutStopSec = "5min";
+      };
+    };
+
+    systemd.services.rakazo-backup = lib.mkIf cfg.backup.enable {
+      description = "Back up Rakazo's database and app data";
+      after = [ "rakazo.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        UMask = "0077";
+        ExecStart = "${backup}/bin/rakazo-backup";
+      };
+    };
+
+    systemd.timers.rakazo-backup = lib.mkIf cfg.backup.enable {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "daily";
+        Persistent = true;
+        RandomizedDelaySec = "30min";
+      };
+    };
+
     assertions = [
+      # nixpkgs already rejects Podman's socket next to Docker, but its
+      # message doesn't say who needs Docker. Name the option to flip instead.
       {
         assertion = !podman.dockerCompat && !podman.dockerSocket.enable;
         message = ''
@@ -63,6 +525,22 @@ in
           Something set it with mkForce or a higher priority; remove that, or
           disable services.rakazo.
         '';
+      }
+      {
+        assertion = cfg.imageTag != "edge" && cfg.computerImageTag != "edge";
+        message = ''
+          services.rakazo: the `edge` tag moves with every upstream merge, so a
+          restart could run different code. Use a `sha-<commit>` tag.
+        '';
+      }
+      {
+        assertion = lib.all (v: !(lib.hasInfix "\n" v)) (lib.attrValues settings);
+        message = "services.rakazo: a setting contains a newline, which the env file can't hold.";
+      }
+      {
+        assertion =
+          cfg.openrouterKeyFile == null || !(lib.hasPrefix builtins.storeDir cfg.openrouterKeyFile);
+        message = "services.rakazo.openrouterKeyFile is in the Nix store, which every user can read.";
       }
     ];
   };

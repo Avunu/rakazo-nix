@@ -6,6 +6,7 @@
   rakazoModule,
   runCommand,
   system,
+  upstreamRev,
 }:
 let
   evalHost =
@@ -49,12 +50,60 @@ let
     virtualisation.podman.dockerSocket.enable = lib.mkOverride 10 true;
   };
 
+  configured = evalHost {
+    services.rakazo = {
+      enable = true;
+      openrouterKeyFile = "/var/lib/rakazo/openrouter-key";
+      computer.memory = "none";
+      localModels = {
+        models = [
+          "qwen3:4b"
+          "qwen3-vl"
+        ];
+        url = "http://192.168.1.10:11434/v1";
+        visionModels = [ "qwen3-vl" ];
+      };
+      signups = {
+        enable = false;
+        allowlist = [ "@example.com" ];
+      };
+      backup.enable = false;
+    };
+  };
+  # A local checkout has no rev, so the tag can't be derived from it.
+  noRev = evalHost {
+    services.rakazo = {
+      enable = true;
+      upstream = lib.mkForce { outPath = enabled.services.rakazo.upstream.outPath; };
+    };
+  };
+  edgeTag = evalHost {
+    services.rakazo = {
+      enable = true;
+      imageTag = "edge";
+    };
+  };
+
   daemon = enabled.virtualisation.docker.daemon.settings;
+  unit = config: config.systemd.services.rakazo;
+  # The settings env file the unit's prepare script concatenates.
+  settingsOf =
+    config:
+    let
+      prepare = lib.head (lib.splitString "/bin/" (unit config).serviceConfig.ExecStartPre);
+      script = builtins.readFile "${prepare}/bin/rakazo-prepare";
+      file = lib.head (builtins.match ".*cat (/nix/store/[^ \n]*-rakazo-settings.env).*" script);
+    in
+    builtins.readFile file;
+  enabledSettings = settingsOf enabled;
+  configuredSettings = settingsOf configured;
+  has = settings: line: lib.elem line (lib.splitString "\n" settings);
 
   expect = name: ok: if ok then name else throw "rakazo eval check failed: ${name}";
 
   results = [
     (expect "enabled system evaluates" (evaluates enabled != ""))
+    (expect "configured system evaluates" (evaluates configured != ""))
     (expect "disabled system evaluates" (evaluates disabled != ""))
     (expect "disabled leaves Podman's docker socket alone" (
       disabled.virtualisation.podman.dockerSocket.enable && !disabled.virtualisation.docker.enable
@@ -77,6 +126,52 @@ let
       && !daemon.userland-proxy
     ))
     (expect "dockerUsers join the docker group" (lib.elem "alice" enabled.users.groups.docker.members))
+    (expect "imageTag defaults to sha- plus the locked rakazo rev" (
+      enabled.services.rakazo.imageTag == "sha-${upstreamRev}"
+      && enabled.services.rakazo.computerImageTag == "sha-${upstreamRev}"
+      && has enabledSettings "RAKAZO_IMAGE_TAG=sha-${upstreamRev}"
+      && has enabledSettings "RAKAZO_COMPUTER_IMAGE_TAG=sha-${upstreamRev}"
+    ))
+    (expect "an upstream without rev asks for an explicit imageTag" (
+      !(builtins.tryEval noRev.services.rakazo.imageTag).success
+    ))
+    (expect "the edge tag is refused" (lib.any (lib.hasInfix "edge") (failedAssertions edgeTag)))
+    (expect "default settings: loopback origin, lowered computer memory, signups on" (
+      has enabledSettings "RAKAZO_WEB_PORT=5173"
+      && has enabledSettings "BETTER_AUTH_URL=http://127.0.0.1:5173"
+      && has enabledSettings "RAKAZO_COMPUTER_MEMORY=1536m"
+      && has enabledSettings "RAKAZO_COMPUTER_CPUS=2"
+      && has enabledSettings "RAKAZO_COMPUTER_PIDS_LIMIT=2048"
+      && has enabledSettings "SIGNUPS_ENABLED=true"
+      && !(lib.hasInfix "RAKAZO_LOCAL_MODELS" enabledSettings)
+    ))
+    (expect "options reach the settings file" (
+      has configuredSettings "RAKAZO_COMPUTER_MEMORY=none"
+      && has configuredSettings "RAKAZO_LOCAL_MODELS=qwen3:4b,qwen3-vl"
+      && has configuredSettings "RAKAZO_LOCAL_MODELS_URL=http://192.168.1.10:11434/v1"
+      && has configuredSettings "RAKAZO_LOCAL_VISION_MODELS=qwen3-vl"
+      && has configuredSettings "SIGNUPS_ENABLED=false"
+      && has configuredSettings "SIGNUP_ALLOWLIST=@example.com"
+    ))
+    (expect "the OpenRouter key is read at start, never written to the store" (
+      !(lib.hasInfix "OPENROUTER" configuredSettings)
+      && lib.hasInfix "/var/lib/rakazo/openrouter-key" (
+        builtins.readFile "${lib.head (lib.splitString "/bin/" (unit configured).serviceConfig.ExecStartPre)}/bin/rakazo-prepare"
+      )
+    ))
+    (expect "the unit reloads on change instead of restarting" (
+      (unit enabled).reloadIfChanged
+      && lib.elem "docker.service" (unit enabled).requires
+      && lib.elem "multi-user.target" (unit enabled).wantedBy
+      && !(lib.hasInfix " -v" (unit enabled).serviceConfig.ExecStop)
+    ))
+    (expect "backups: a daily timer by default, none when disabled" (
+      enabled.systemd.timers ? rakazo-backup
+      && enabled.systemd.timers.rakazo-backup.timerConfig.OnCalendar == "daily"
+      && !(configured.systemd.timers ? rakazo-backup)
+      && !(configured.systemd.services ? rakazo-backup)
+    ))
+    (expect "images are never auto-pruned" (!enabled.virtualisation.docker.autoPrune.enable))
     (expect "Podman socket turned back on fails with a message naming services.rakazo" (
       lib.any (lib.hasInfix "services.rakazo") (failedAssertions podmanSocketBack)
     ))

@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Upstream source, locked to one commit on main. Main publishes images
     # tagged sha-<full commit>, so this lock pins the code that runs.
-    # Update with `nix flake update rakazo`.
+    # Consumers override it with their own commit-pinned input (see README).
     rakazo = {
       url = "github:elie222/rakazo";
       flake = false;
@@ -32,7 +32,12 @@
       nixosModules.default = self.nixosModules.rakazo;
 
       packages.${system} = {
-        rakazo-check = pkgs.callPackage ./pkgs/rakazo-check.nix { };
+        rakazo-secrets = pkgs.callPackage ./pkgs/rakazo-secrets.nix { };
+        rakazo-check = pkgs.callPackage ./pkgs/rakazo-check.nix {
+          inherit (self.packages.${system}) rakazo-secrets;
+          imageTag = "sha-${rakazo.rev}";
+        };
+        rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
         default = self.packages.${system}.rakazo-check;
       };
 
@@ -40,8 +45,13 @@
         rakazo-check = pkgs.callPackage ./tests/rakazo-check.nix {
           inherit (self.packages.${system}) rakazo-check;
         };
+        rakazo-secrets = pkgs.callPackage ./tests/rakazo-secrets.nix {
+          inherit (self.packages.${system}) rakazo-secrets;
+        };
+        rakazo-update = self.packages.${system}.rakazo-update;
         eval = pkgs.callPackage ./tests/eval.nix {
           inherit nixpkgs system;
+          upstreamRev = rakazo.rev;
           rakazoModule = self.nixosModules.rakazo;
         };
       };
