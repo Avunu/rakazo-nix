@@ -176,8 +176,17 @@ let
       lib.any (lib.hasInfix "services.rakazo") (failedAssertions podmanSocketBack)
     ))
   ];
+
+  # Building these proves the scripts pass shellcheck; the system itself is
+  # only evaluated.
+  wrapper = lib.findFirst (
+    p: p.name or "" == "rakazo"
+  ) (throw "no rakazo wrapper") enabled.environment.systemPackages;
+  backupScript = enabled.systemd.services.rakazo-backup.serviceConfig.ExecStart;
 in
 runCommand "rakazo-eval" { } ''
   printf '%s\n' ${lib.escapeShellArgs results}
+  test -x ${wrapper}/bin/rakazo
+  test -x ${backupScript}
   touch $out
 ''

@@ -90,7 +90,8 @@ if a secret is missing or empty.
 > can't be decrypted, and the local backups below don't help because they sit on the same disk.
 > `sudo grep ENCRYPTION_KEY /var/lib/rakazo/secrets.env` shows it.
 
-To manage secrets yourself (for example with sops-nix or agenix), point `secretsFile` at your file.
+To manage secrets yourself, for example with sops-nix or agenix (tools that keep encrypted secrets
+in your NixOS config and decrypt them at boot), point `secretsFile` at your file.
 The module then only checks it and never writes to it.
 
 ## Options
@@ -153,8 +154,10 @@ The backup doesn't include the secrets file. Keep `ENCRYPTION_KEY` safe separate
 ### Restoring
 
 This replaces the current database and app data with a backup. Run everything in a root shell
-(`sudo -i`). This procedure was tested by restoring a backup into a fresh stack and signing in as
-the restored user, who still had their bot.
+(`sudo -i`). These steps were rehearsed on a throwaway copy of the stack: a user and a bot were
+backed up, restored into a brand-new stack, and were both there afterwards. That rehearsal ran the
+app-data step inside a container rather than as root, so the first restore on the real install is
+still worth watching.
 
 ```sh
 b=/var/backups/rakazo/20260924T031500Z   # the backup to restore

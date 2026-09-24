@@ -30,6 +30,12 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   [ -n "$(value SCREEN_PROXY_SECRET "$f")" ] || failed "missing SCREEN_PROXY_SECRET not added"
   rakazo-secrets validate "$f" || failed "refilled file does not validate"
 
+  # A file without a final newline gets the new key on its own line.
+  grep -v '^SANDBOX_SUPERVISOR_TOKEN=' before | head -c -1 >"$f"
+  rakazo-secrets generate "$f"
+  [ "$(value SCREEN_PROXY_SECRET "$f")" = "$(value SCREEN_PROXY_SECRET before)" ] || failed "appending corrupted the last line"
+  rakazo-secrets validate "$f" || failed "file without final newline does not validate after generate"
+
   # expect_refusal <mode> <file> <pattern>
   expect_refusal() {
     local out

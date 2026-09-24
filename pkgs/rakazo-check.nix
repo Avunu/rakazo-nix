@@ -166,13 +166,20 @@ writeShellApplication {
         want=$image_tag
         [ "$service" = computer ] && want=$computer_image_tag
         c=$(container "$service")
+        # computer only pulls the image and exits, so a container prune may
+        # have removed it; that isn't a fault.
+        [ "$service" = computer ] && [ -z "$c" ] && continue
         image=$(jq -r '.Image // ""' <<<"$c")
         if [ "''${image##*:}" != "$want" ]; then
           fail images "$service runs '$image', not tag $want" \
             "rebuild so the service reloads ('sudo systemctl reload rakazo' pulls and recreates)"
         fi
       done
-      ok images "app and computer images run $image_tag"
+      if [ "$computer_image_tag" = "$image_tag" ]; then
+        ok images "app and computer images run $image_tag"
+      else
+        ok images "app images run $image_tag, computer $computer_image_tag"
+      fi
     }
 
     check_backups() {

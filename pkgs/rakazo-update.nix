@@ -102,6 +102,12 @@ writeShellApplication {
       revs=$(github "commits?sha=main&per_page=30" | jq -r '.[].sha') ||
         die "could not reach GitHub to list $repo commits"
       for rev in $revs; do
+        # Newest first: reaching the current pin means nothing newer is
+        # published, and going on would move the pin backwards.
+        if [ "$rev" = "$current" ]; then
+          target=$current
+          break
+        fi
         if both_published "$rev"; then
           target=$rev
           break

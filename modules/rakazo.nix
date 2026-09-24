@@ -16,6 +16,10 @@ let
   # before every start. It lives in stateDir, never the store.
   projectDir = "${cfg.stateDir}/compose";
   envFile = "${projectDir}/.env";
+  # prepare writes the next env here; `up` moves it over envFile only once
+  # the images it names are pulled, so a failed pull leaves .env matching
+  # the containers that are still running.
+  nextEnvFile = "${projectDir}/.env.next";
   webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
 
   # Non-secret settings, in upstream's variable names. Secrets never go here:
@@ -62,22 +66,25 @@ let
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
   };
 
-  compose = lib.escapeShellArgs [
-    "${docker}/bin/docker"
-    "compose"
-    "--project-name"
-    "rakazo"
-    "--project-directory"
-    projectDir
-    "--file"
-    "${cfg.composeFile}"
-    "--env-file"
-    envFile
-  ];
+  composeWith =
+    env:
+    lib.escapeShellArgs [
+      "${docker}/bin/docker"
+      "compose"
+      "--project-name"
+      "rakazo"
+      "--project-directory"
+      projectDir
+      "--file"
+      "${cfg.composeFile}"
+      "--env-file"
+      env
+    ];
+  compose = composeWith envFile;
 
   # Validates (and, when the module manages them, first generates) the
-  # secrets, then writes the env file Compose reads: settings, then secrets,
-  # then the OpenRouter key read from its file.
+  # secrets, then writes the next env file: settings, then secrets, then the
+  # OpenRouter key read from its file.
   prepare = pkgs.writeShellApplication {
     name = "rakazo-prepare";
     runtimeInputs = [
@@ -103,7 +110,7 @@ let
           printf 'OPENROUTER_API_KEY=%s\n' "$(tr -d '\r\n' <"$key")"
         ''}
       } >"$tmp"
-      mv "$tmp" ${lib.escapeShellArg envFile}
+      mv "$tmp" ${lib.escapeShellArg nextEnvFile}
       trap - EXIT
     '';
   };
@@ -113,11 +120,14 @@ let
   # re-pulled; a rollback starts from the local cache.
   up = pkgs.writeShellScript "rakazo-up" ''
     set -eu
-    ${compose} pull --policy missing --quiet
+    ${composeWith nextEnvFile} pull --policy missing --quiet
+    mv ${lib.escapeShellArg nextEnvFile} ${lib.escapeShellArg envFile}
+    # One deadline covers both waits below.
+    deadline=$((SECONDS + ${toString cfg.startTimeout}))
     ${compose} up --detach --wait --wait-timeout ${toString cfg.startTimeout} --pull never
     # web has no health check, so --wait returns once it runs, a moment
     # before it serves. Report started only when the UI answers.
-    for _ in $(seq ${toString cfg.startTimeout}); do
+    while [ "$SECONDS" -lt "$deadline" ]; do
       ${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 5 ${webOrigin}/ 2>/dev/null && exit 0
       sleep 1
     done
@@ -133,7 +143,12 @@ let
         echo "Run it with sudo, for example: sudo rakazo ''${*:-ps}" >&2
         exit 1
       fi
-      ${prepare}/bin/rakazo-prepare >&2
+      # Use the env the running stack was started with. Only a stack that
+      # was never started needs one written.
+      if ! [ -e ${lib.escapeShellArg envFile} ]; then
+        ${prepare}/bin/rakazo-prepare >&2
+        mv ${lib.escapeShellArg nextEnvFile} ${lib.escapeShellArg envFile}
+      fi
       exec ${compose} "$@"
     '';
   };
@@ -156,7 +171,10 @@ let
       find "$dir" -mindepth 1 -maxdepth 1 -name '.partial-*' -exec rm -rf -- {} +
       install -d -m 700 "$tmp"
 
-      ${prepare}/bin/rakazo-prepare
+      [ -e ${lib.escapeShellArg envFile} ] || {
+        echo "rakazo-backup: ${envFile} is missing; start rakazo first" >&2
+        exit 1
+      }
       ${compose} exec -T postgres sh -c \
         'pg_dump --format=custom --no-owner --no-privileges -U "$POSTGRES_USER" "$POSTGRES_DB"' \
         >"$tmp/rakazo.dump"
@@ -267,7 +285,8 @@ in
       default = 300;
       description = ''
         Seconds a start or reload waits for every container to report healthy
-        before the unit is marked failed. Image pulls happen before this.
+        and the web UI to answer, before the unit is marked failed. Image
+        pulls happen before this and aren't counted.
       '';
     };
 

@@ -57,6 +57,11 @@ writeShellApplication {
         else
           (umask 077 && install -D -m 600 /dev/null "$file")
         fi
+        # A hand-edited file may lack its final newline; appending straight
+        # after it would glue the new key onto the last secret.
+        if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+          echo >>"$file"
+        fi
         for key in "''${required[@]}"; do
           if [ -z "$(value "$key")" ]; then
             printf '%s=%s\n' "$key" "$(generate "$key")" >>"$file"

@@ -133,6 +133,8 @@ runCommand "rakazo-check-test"
       "" "$(broken "$(service web).Image = \"ghcr.io/elie222/rakazo/app:edge\"")"
     expect wrong-computer-tag fail '^FAIL +images +computer runs' \
       "" "$(broken "$(service computer).Image = \"ghcr.io/elie222/rakazo/computer:sha-old\"")"
+    # The exited computer stub may be pruned; the install is still fine.
+    expect computer-pruned 0 '^ok +images' "" "$(broken "del($(service computer))")"
 
     # Backups only warn: rakazo-check still passes.
     touch -d '3 days ago' backups/20260920T030000Z
