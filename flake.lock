@@ -16,9 +16,26 @@
         "type": "github"
       }
     },
+    "rakazo": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1790212791,
+        "narHash": "sha256-wKAfMqJ2FjBpitLeSk1x251Dsn4HOpCnpQisNIsM/zU=",
+        "owner": "elie222",
+        "repo": "rakazo",
+        "rev": "b22f66ed167a766667e7c94391905c1036305205",
+        "type": "github"
+      },
+      "original": {
+        "owner": "elie222",
+        "repo": "rakazo",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "rakazo": "rakazo"
       }
     }
   },

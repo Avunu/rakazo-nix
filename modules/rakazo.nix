@@ -12,6 +12,15 @@ in
   options.services.rakazo = {
     enable = lib.mkEnableOption "Rakazo's published-images stack on real Docker";
 
+    upstream = lib.mkOption {
+      type = lib.types.attrs;
+      description = ''
+        Upstream Rakazo source at the pinned commit: a flake input with
+        `outPath` and `rev`. The flake sets it from its `rakazo` input, so a
+        consumer updates it with `nix flake update rakazo`.
+      '';
+    };
+
     dockerUsers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -32,19 +41,11 @@ in
 
     virtualisation.docker = {
       enable = true;
-      # Upstream's infra/compose/docker-daemon.json: live restore, bounded
-      # local logs, no-new-privileges by default, and kernel NAT instead of
-      # the userland proxy.
-      logDriver = "local";
-      daemon.settings = {
-        live-restore = true;
-        log-opts = {
-          max-size = "10m";
-          max-file = "3";
-        };
-        no-new-privileges = true;
-        userland-proxy = false;
-      };
+      # Upstream's production daemon config, read from the pinned commit so
+      # it moves with the lock: live restore, bounded local logs,
+      # no-new-privileges by default, and kernel NAT instead of the
+      # userland proxy.
+      daemon.settings = lib.importJSON "${cfg.upstream}/infra/compose/docker-daemon.json";
     };
 
     users.groups.docker.members = cfg.dockerUsers;
