@@ -77,6 +77,18 @@ let
       upstream = lib.mkForce { outPath = enabled.services.rakazo.upstream.outPath; };
     };
   };
+  notIsolated = evalHost {
+    services.rakazo = {
+      enable = true;
+      computer.network.isolate = false;
+    };
+  };
+  badPool = evalHost {
+    services.rakazo = {
+      enable = true;
+      computer.network.pool = "172.30.0.0/25";
+    };
+  };
   edgeTag = evalHost {
     services.rakazo = {
       enable = true;
@@ -170,6 +182,25 @@ let
       && enabled.systemd.timers.rakazo-backup.timerConfig.OnCalendar == "daily"
       && !(configured.systemd.timers ? rakazo-backup)
       && !(configured.systemd.services ? rakazo-backup)
+    ))
+    (expect "bot networks come from the pool and the firewall confines them" (
+      daemon.default-address-pools == [
+        {
+          base = "172.30.0.0/16";
+          size = 24;
+        }
+      ]
+      && enabled.systemd.services ? rakazo-computer-firewall
+      && lib.elem "docker.service" enabled.systemd.services.rakazo-computer-firewall.before
+      && lib.hasInfix "rakazo-networks.yml" (unit enabled).serviceConfig.ExecStop
+    ))
+    (expect "isolation off leaves Docker's pools, the firewall and the stack networks alone" (
+      !(notIsolated.virtualisation.docker.daemon.settings ? default-address-pools)
+      && !(notIsolated.systemd.services ? rakazo-computer-firewall)
+      && !(lib.hasInfix "rakazo-networks.yml" (unit notIsolated).serviceConfig.ExecStop)
+    ))
+    (expect "a pool smaller than /24 is refused" (
+      lib.any (lib.hasInfix "computer.network.pool") (failedAssertions badPool)
     ))
     (expect "images are never auto-pruned" (!enabled.virtualisation.docker.autoPrune.enable))
     (expect "Podman socket turned back on fails with a message naming services.rakazo" (

@@ -68,19 +68,69 @@ let
 
   composeWith =
     env:
-    lib.escapeShellArgs [
-      "${docker}/bin/docker"
-      "compose"
-      "--project-name"
-      "rakazo"
-      "--project-directory"
-      projectDir
-      "--file"
-      "${cfg.composeFile}"
-      "--env-file"
-      env
-    ];
+    lib.escapeShellArgs (
+      [
+        "${docker}/bin/docker"
+        "compose"
+        "--project-name"
+        "rakazo"
+        "--project-directory"
+        projectDir
+        "--file"
+        "${cfg.composeFile}"
+      ]
+      ++ lib.optionals cfg.computer.network.isolate [
+        "--file"
+        "${stackNetworks}"
+      ]
+      ++ [
+        "--env-file"
+        env
+      ]
+    );
   compose = composeWith envFile;
+
+  # Upstream's stack networks get fixed subnets outside computer.network.pool,
+  # so the api and worker keep reaching local models on the LAN while every
+  # network the supervisor creates at runtime lands in the pool.
+  stackNetworks = pkgs.writeText "rakazo-networks.yml" (
+    builtins.toJSON {
+      networks = {
+        app.ipam.config = [ { subnet = "172.29.0.0/24"; } ];
+        data.ipam.config = [ { subnet = "172.29.1.0/24"; } ];
+      };
+    }
+  );
+
+  # Bot computers may reach the internet, their own network and DNS, but not
+  # this host or any private range. Addresses are matched, not interfaces:
+  # the supervisor names networks at runtime, but they all come from the pool.
+  # Accepting here never overrides Docker's own rules; dropping is final.
+  computerFirewall = pkgs.writeText "rakazo-computers.nft" ''
+    table inet rakazo-computers
+    delete table inet rakazo-computers
+    table inet rakazo-computers {
+      set private {
+        type ipv4_addr
+        flags interval
+        elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+                     169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }
+      }
+      chain input {
+        type filter hook input priority filter - 5; policy accept;
+        ip saddr ${cfg.computer.network.pool} meta l4proto { tcp, udp } th dport 53 accept
+        ip saddr ${cfg.computer.network.pool} ct state new drop
+      }
+      chain forward {
+        type filter hook forward priority filter - 5; policy accept;
+        ip saddr != ${cfg.computer.network.pool} accept
+        ct state established,related accept
+        ip daddr ${cfg.computer.network.pool} accept
+        meta l4proto { tcp, udp } th dport 53 accept
+        ip daddr @private drop
+      }
+    }
+  '';
 
   # Validates (and, when the module manages them, first generates) the
   # secrets, then writes the next env file: settings, then secrets, then the
@@ -315,6 +365,30 @@ in
         default = 2048;
         description = "Process limit per bot computer. `none` removes the cap.";
       };
+      network = {
+        isolate = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Block bot computers from this host and from private networks
+            (LAN, Tailscale, link-local), while still letting them reach the
+            internet and DNS. Bots browse on their own and read untrusted
+            pages, so without this one could reach anything listening on the
+            workstation or the LAN.
+          '';
+        };
+        pool = mkOption {
+          type = types.str;
+          default = "172.30.0.0/16";
+          description = ''
+            Address range Docker hands out, in /24s, to every network created
+            without an explicit subnet: in practice, the per-bot networks the
+            supervisor makes. Isolation matches traffic by this range. It must
+            not overlap your LAN or 172.29.0.0/23, which the stack's own
+            networks use.
+          '';
+        };
+      };
     };
 
     secretsFile = mkOption {
@@ -464,7 +538,16 @@ in
       # it moves with the lock: live restore, bounded local logs,
       # no-new-privileges by default, and kernel NAT instead of the
       # userland proxy.
-      daemon.settings = lib.importJSON "${cfg.upstream}/infra/compose/docker-daemon.json";
+      daemon.settings =
+        lib.importJSON "${cfg.upstream}/infra/compose/docker-daemon.json"
+        // lib.optionalAttrs cfg.computer.network.isolate {
+          default-address-pools = [
+            {
+              base = cfg.computer.network.pool;
+              size = 24;
+            }
+          ];
+        };
       # Never prune: rollback relies on the previous images still being here.
       autoPrune.enable = lib.mkDefault false;
     };
@@ -514,6 +597,27 @@ in
       };
     };
 
+    # Loaded before Docker so no bot starts unconfined, and reloaded (one
+    # atomic replace) rather than restarted, so a rebuild never bounces
+    # Docker. Wanted, not required, by Docker: turning isolation off must
+    # not stop the daemon.
+    systemd.services.rakazo-computer-firewall = lib.mkIf cfg.computer.network.isolate {
+      description = "Keep Rakazo bot computers off this host and private networks";
+      wantedBy = [
+        "multi-user.target"
+        "docker.service"
+      ];
+      before = [ "docker.service" ];
+      reloadIfChanged = true;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
+        ExecReload = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
+        ExecStop = "${pkgs.nftables}/bin/nft delete table inet rakazo-computers";
+      };
+    };
+
     systemd.services.rakazo-backup = lib.mkIf cfg.backup.enable {
       description = "Back up Rakazo's database and app data";
       after = [ "rakazo.service" ];
@@ -543,6 +647,18 @@ in
           virtualisation.podman.dockerCompat or dockerSocket.enable is back on.
           Something set it with mkForce or a higher priority; remove that, or
           disable services.rakazo.
+        '';
+      }
+      {
+        assertion =
+          let
+            m = builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/([0-9]+)" cfg.computer.network.pool;
+          in
+          m != null && lib.toInt (lib.head m) <= 24;
+        message = ''
+          services.rakazo.computer.network.pool must be an IPv4 range of /24
+          or larger, such as "172.30.0.0/16": Docker splits it into one /24
+          per bot network.
         '';
       }
       {

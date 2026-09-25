@@ -108,6 +108,8 @@ All under `services.rakazo`:
 | `computer.memory` | `"1536m"` | Memory per bot computer. Upstream uses `2g`. This is lower so a few bots leave room for your own work. |
 | `computer.cpus` | `2` | CPU cores per bot computer. |
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
+| `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
+| `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
 | `openrouterKeyFile` | `null` | A file holding an OpenRouter key. It becomes every bot's default model. The file is read at start and never copied into the Nix store. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
 | `signups.enable` | `true` | Whether new users may sign up. |
@@ -134,6 +136,38 @@ services.rakazo = {
   computer.memory = "1g";
 };
 ```
+
+### Bot network isolation
+
+Bots run a real browser and decide for themselves what to open. So a web page or message could talk
+a bot into poking at other things on your network. Isolation stops that. A bot computer can reach
+the internet and DNS, and nothing else: not this machine, not your LAN, not Tailscale, not
+link-local addresses.
+
+How it works:
+
+- Docker gives every network created without a fixed subnet an address from `computer.network.pool`.
+  In practice, those are the per-bot networks the supervisor creates.
+- The stack's own networks get fixed subnets (`172.29.0.0/24` and `172.29.1.0/24`) outside the pool.
+  So the API can still reach `localModels` on your LAN.
+- The `rakazo-computer-firewall` service loads an nftables table (the kernel's firewall) that drops
+  traffic from the pool to this host or any private address. It still allows DNS on port 53.
+
+A bot's workaround won't get past this either. A forwarder inside the bot computer still sends its
+traffic from a pool address.
+
+**Once, after the first rebuild with isolation**, recreate the bot networks that already exist.
+They keep their old addresses until you do. Bot homes live on the `rakazo_appdata` volume, so nothing
+is lost:
+
+```sh
+sudo systemctl stop rakazo
+sudo docker rm -f $(sudo docker ps -aq --filter name=rakazo-bot-)
+sudo docker network rm $(sudo docker network ls -q --filter name=rakazo-computer-)
+sudo systemctl start rakazo
+```
+
+The supervisor creates the bot computers again, from the pool, the next time a bot needs one.
 
 ## Backups
 
