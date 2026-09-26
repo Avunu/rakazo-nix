@@ -110,6 +110,7 @@ All under `services.rakazo`:
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
 | `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
 | `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
+| `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
 | `openrouterKeyFile` | `null` | A file holding an OpenRouter key. It becomes every bot's default model. The file is read at start and never copied into the Nix store. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
 | `signups.enable` | `true` | Whether new users may sign up. |
@@ -168,6 +169,45 @@ sudo systemctl start rakazo
 ```
 
 The supervisor creates the bot computers again, from the pool, the next time a bot needs one.
+
+## Read-only Beeper bridge
+
+Lets bots find and read your Beeper chats (WhatsApp, Signal, Telegram, SMS and the rest) without
+any way to send, edit, react, archive or delete. It has two locks:
+
+- The bridge offers only read tools: `list_accounts`, `search_chats`, `get_chat`, `list_messages`,
+  `search_messages` and `search_contacts`.
+- Its Beeper token carries only Beeper's `read` scope, so Beeper itself refuses writes. The bridge
+  checks this at every start and stops for good if the token can do more.
+
+Tool results also tell the bot that message text was written by other people and is data, not
+instructions. That helps against messages crafted to steer a bot, but it's no guarantee. The two
+locks above are the real protection.
+
+Setup (Beeper Desktop must be running on this machine, with Remote Access **off**):
+
+1. In `/etc/nixos/local.nix`, turn it on and rebuild:
+   ```nix
+   services.rakazo.beeperBridge.enable = true;
+   ```
+2. Get a read-only token. This prints a link. Open it, approve in Beeper, and the token is saved
+   root-only:
+   ```sh
+   sudo beeper-bridge-login /var/lib/rakazo/beeper-token
+   sudo systemctl start beeper-bridge
+   ```
+3. Give it an HTTPS address on your tailnet (needs Tailscale with HTTPS certificates on):
+   ```sh
+   sudo tailscale serve --bg --https=8443 23380
+   ```
+4. In Rakazo, go to **Integrations** and add an MCP server with URL
+   `https://<machine>.<tailnet>.ts.net:8443/mcp`. For the token, paste the bridge key from
+   `sudo cat /var/lib/rakazo/beeper-bridge.key`. That key only opens the bridge. It's not your
+   Beeper token.
+
+`systemctl status beeper-bridge` shows whether it's running. It keeps retrying while Beeper Desktop
+is closed. To cut bots off, `sudo systemctl stop beeper-bridge`, or revoke the "Rakazo read-only
+bridge" connection in Beeper's settings.
 
 ## Backups
 

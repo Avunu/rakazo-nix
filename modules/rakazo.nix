@@ -53,6 +53,7 @@ let
   );
 
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
+  beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
 
   rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix {
     inherit rakazo-secrets;
@@ -523,6 +524,45 @@ in
         description = "Backups older than this many days are deleted.";
       };
     };
+
+    beeperBridge = {
+      enable = lib.mkEnableOption ''
+        the read-only Beeper bridge: an MCP server on 127.0.0.1 that lets
+        bots find and read Beeper chats, with no way to send, edit or delete.
+        Get its Beeper token with `sudo beeper-bridge-login`, then give
+        Rakazo an HTTPS address for it with `tailscale serve`
+      '';
+      port = mkOption {
+        type = types.port;
+        default = 23380;
+        description = "Port on 127.0.0.1 the bridge listens on.";
+      };
+      beeperUrl = mkOption {
+        type = types.str;
+        default = "http://127.0.0.1:23373";
+        description = "Beeper Desktop API on this machine. Beeper Desktop must be running.";
+      };
+      tokenFile = mkOption {
+        type = absolutePath;
+        default = "${cfg.stateDir}/beeper-token";
+        defaultText = lib.literalExpression ''"''${config.services.rakazo.stateDir}/beeper-token"'';
+        description = ''
+          Beeper token with only the `read` scope, written by
+          `sudo beeper-bridge-login <this path>`. The bridge refuses to start
+          with any other scope, and waits (doesn't start) until the file exists.
+        '';
+      };
+      keyFile = mkOption {
+        type = absolutePath;
+        default = "${cfg.stateDir}/beeper-bridge.key";
+        defaultText = lib.literalExpression ''"''${config.services.rakazo.stateDir}/beeper-bridge.key"'';
+        description = ''
+          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`.
+          Generated on first start, root-only; paste it into Rakazo's MCP
+          integration as the token.
+        '';
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -558,7 +598,8 @@ in
       rakazo-check
       wrapper
       rakazo-update
-    ];
+    ]
+    ++ lib.optional cfg.beeperBridge.enable beeper-bridge;
 
     # 0755 so rakazo-check can see the secrets file's owner and mode without
     # root; the file itself is 0600.
@@ -615,6 +656,78 @@ in
         ExecStart = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
         ExecReload = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
         ExecStop = "${pkgs.nftables}/bin/nft delete table inet rakazo-computers";
+      };
+    };
+
+    # The key Rakazo presents to the bridge. Its own unit, because
+    # LoadCredential needs the file before the bridge starts.
+    systemd.services.beeper-bridge-key = lib.mkIf cfg.beeperBridge.enable {
+      description = "Create the key Rakazo uses to reach the Beeper bridge";
+      unitConfig.ConditionPathExists = "!${cfg.beeperBridge.keyFile}";
+      serviceConfig = {
+        Type = "oneshot";
+        UMask = "0077";
+      };
+      script = ''
+        ${pkgs.coreutils}/bin/head -c 32 /dev/urandom | ${pkgs.coreutils}/bin/base64 -w0 \
+          | ${pkgs.coreutils}/bin/tr -d '=+/' >${lib.escapeShellArg cfg.beeperBridge.keyFile}
+      '';
+    };
+
+    # Only needs loopback: Beeper on 127.0.0.1, and `tailscale serve`
+    # proxying in from 127.0.0.1. Keeps retrying while Beeper Desktop isn't
+    # running, but stops for good on a token with more than read scope.
+    systemd.services.beeper-bridge = lib.mkIf cfg.beeperBridge.enable {
+      description = "Read-only Beeper bridge for Rakazo bots";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "beeper-bridge-key.service" ];
+      after = [
+        "beeper-bridge-key.service"
+        "network.target"
+      ];
+      unitConfig = {
+        ConditionPathExists = cfg.beeperBridge.tokenFile;
+        StartLimitIntervalSec = 0;
+      };
+      environment = {
+        BEEPER_BASE_URL = cfg.beeperBridge.beeperUrl;
+        BRIDGE_HOST = "127.0.0.1";
+        BRIDGE_PORT = toString cfg.beeperBridge.port;
+      };
+      serviceConfig = {
+        ExecStart = lib.getExe beeper-bridge;
+        LoadCredential = [
+          "beeper-token:${cfg.beeperBridge.tokenFile}"
+          "bridge-key:${cfg.beeperBridge.keyFile}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 30;
+        RestartPreventExitStatus = 3;
+        DynamicUser = true;
+        IPAddressAllow = "localhost";
+        IPAddressDeny = "any";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
       };
     };
 

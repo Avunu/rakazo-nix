@@ -38,6 +38,7 @@
           imageTag = "sha-${rakazo.rev}";
         };
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
+        beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };
         default = self.packages.${system}.rakazo-check;
       };
 
@@ -49,6 +50,10 @@
           inherit (self.packages.${system}) rakazo-secrets;
         };
         rakazo-update = self.packages.${system}.rakazo-update;
+        beeper-bridge = self.packages.${system}.beeper-bridge;
+        beeper-bridge-service = pkgs.callPackage ./tests/beeper-bridge.nix {
+          rakazoModule = self.nixosModules.rakazo;
+        };
         computer-isolation = pkgs.callPackage ./tests/computer-isolation.nix {
           rakazoModule = self.nixosModules.rakazo;
         };
