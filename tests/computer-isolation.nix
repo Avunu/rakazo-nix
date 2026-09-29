@@ -6,7 +6,9 @@
   testers,
   dockerTools,
   busybox,
+  callPackage,
   rakazoModule,
+  standin ? callPackage ./standin-image.nix { },
 }:
 let
   probe = dockerTools.buildImage {
@@ -30,7 +32,17 @@ testers.runNixOSTest {
     { lib, nodes, ... }:
     {
       imports = [ rakazoModule ];
-      services.rakazo.enable = true;
+      services.rakazo = {
+        enable = true;
+        # The stack never starts here, so tiny stand-ins keep the image
+        # options valid without pulling the real multi-GB images.
+        images = {
+          app = standin;
+          computer = standin;
+          postgres = standin;
+          busybox = standin;
+        };
+      };
       systemd.services.rakazo.wantedBy = lib.mkForce [ ];
       # The workstation runs without the NixOS firewall; don't let it mask
       # what the rakazo table does.

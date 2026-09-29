@@ -10,6 +10,24 @@ let
   docker = config.virtualisation.docker.package;
   inherit (lib) mkOption types;
 
+  # The image lock: the upstream commit this repo pins, and for every image
+  # the stack uses, its registry name, tag, content digest and the Nix hash
+  # of the tarball `dockerTools.pullImage` fetches. rakazo-update writes it;
+  # review it together with flake.lock.
+  imageLock = lib.importJSON ../image-lock.json;
+
+  imageFromLock =
+    key:
+    let
+      entry = imageLock.images.${key};
+    in
+    pkgs.dockerTools.pullImage {
+      imageName = entry.name;
+      imageDigest = entry.digest;
+      hash = entry.hash;
+      finalImageTag = entry.tag;
+    };
+
   secretsPath = if cfg.secretsFile == null then "${cfg.stateDir}/secrets.env" else cfg.secretsFile;
   # Upstream's api and worker load `env_file: .env` from the project
   # directory, so the settings and secrets are joined into this root-only file
@@ -312,6 +330,20 @@ in
       description = "Tag of `ghcr.io/elie222/rakazo/computer`, the bot desktop image.";
     };
 
+    images = builtins.mapAttrs (
+      key: _:
+      mkOption {
+        type = types.package;
+        default = imageFromLock key;
+        defaultText = lib.literalMD "the ${key} image pinned in `image-lock.json`, as a `dockerTools.pullImage` of its digest";
+        description = ''
+          The ${key} image tarball, loaded into Docker from the Nix store.
+          Defaults to the image the lock pins; override with any image
+          tarball (tests use this to swap in tiny stand-in images).
+        '';
+      }
+    ) imageLock.images;
+
     composeFile = mkOption {
       type = types.either types.path types.str;
       default = "${cfg.upstream}/infra/compose/docker-compose.images.yml";
@@ -592,6 +624,12 @@ in
       autoPrune.enable = lib.mkDefault false;
     };
 
+    # The pinned images are fetched when the system is built, before anything
+    # on the running system changes: a failed download fails the build. The
+    # containers reference them once ticket 02 lands; until then they only
+    # ride in the toplevel's closure.
+    system.extraDependencies = lib.attrValues cfg.images;
+
     users.groups.docker.members = cfg.dockerUsers;
 
     environment.systemPackages = [
@@ -760,6 +798,16 @@ in
           virtualisation.podman.dockerCompat or dockerSocket.enable is back on.
           Something set it with mkForce or a higher priority; remove that, or
           disable services.rakazo.
+        '';
+      }
+      {
+        assertion = !(cfg.upstream ? rev) || cfg.upstream.rev == imageLock.rev;
+        message = ''
+          services.rakazo: the image lock is at commit ${imageLock.rev} but
+          services.rakazo.upstream is at ${cfg.upstream.rev or "(no rev)"}. The Compose
+          translation and the pinned images must come from the same commit:
+          run rakazo-update in this repo to move both together, or point
+          services.rakazo.upstream at the commit image-lock.json records.
         '';
       }
       {

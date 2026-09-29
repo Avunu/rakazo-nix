@@ -1,0 +1,29 @@
+{
+  "rev": "b22f66ed167a766667e7c94391905c1036305205",
+  "images": {
+    "app": {
+      "name": "ghcr.io/elie222/rakazo/app",
+      "tag": "sha-b22f66ed167a766667e7c94391905c1036305205",
+      "digest": "sha256:3f43eac833954d213835829a8f5ede8aca30e020b724226706f31e69b95a95d4",
+      "hash": "sha256-zxVeJiBB3UVfNmNC9JN7jg2IUBzFROb87Xku8NfBON4="
+    },
+    "computer": {
+      "name": "ghcr.io/elie222/rakazo/computer",
+      "tag": "sha-b22f66ed167a766667e7c94391905c1036305205",
+      "digest": "sha256:2697f5923d376701f94196e507ef0b52272337e3a97f100f4bdf1fd85f8988f6",
+      "hash": "sha256-SCV3f2qqMSa0uRpPuvUix79q0NGXeQ7ph8TyWDXY9KI="
+    },
+    "postgres": {
+      "name": "postgres",
+      "tag": "16",
+      "digest": "sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54",
+      "hash": "sha256-aiEUCVOqA5h0Sf9uoLDzROgkpbXFsl/xmESp6Tltwr4="
+    },
+    "busybox": {
+      "name": "busybox",
+      "tag": "1",
+      "digest": "sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e",
+      "hash": "sha256-U5hiJ4+05/VvG8vnzIR5XyRkwngrYfdpaYuU3+FkVJs="
+    }
+  }
+}

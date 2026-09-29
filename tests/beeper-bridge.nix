@@ -5,7 +5,9 @@
   testers,
   python3,
   writeText,
+  callPackage,
   rakazoModule,
+  standin ? callPackage ./standin-image.nix { },
 }:
 let
   # Answers introspection with the scope in /run/fake-scope, and one route.
@@ -48,6 +50,14 @@ testers.runNixOSTest {
       services.rakazo = {
         enable = true;
         beeperBridge.enable = true;
+        # The stack never starts here, so tiny stand-ins keep the image
+        # options valid without pulling the real multi-GB images.
+        images = {
+          app = standin;
+          computer = standin;
+          postgres = standin;
+          busybox = standin;
+        };
       };
       systemd.services.rakazo.wantedBy = lib.mkForce [ ];
       systemd.services.fake-beeper = {

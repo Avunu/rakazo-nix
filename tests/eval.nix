@@ -7,6 +7,9 @@
   runCommand,
   system,
   upstreamRev,
+  # The image lock, at the repo root. Kept in sync with the module's copy by
+  # the lock/upstream assertion this file checks.
+  imageLock ? builtins.fromJSON (builtins.readFile ../image-lock.json),
 }:
 let
   evalHost =
@@ -93,6 +96,22 @@ let
     services.rakazo = {
       enable = true;
       imageTag = "edge";
+    };
+  };
+  # The lock and the upstream pin must agree: here upstream is moved while
+  # the lock still records the old commit.
+  otherCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  revMismatch = evalHost {
+    services.rakazo = {
+      enable = true;
+      upstream = lib.mkForce { outPath = enabled.services.rakazo.upstream.outPath; rev = otherCommit; };
+    };
+  };
+  # The images are packages: any image tarball can replace one.
+  swapped = evalHost {
+    services.rakazo = {
+      enable = true;
+      images.app = (nixpkgs.legacyPackages.${system}.runCommand "fake-app-image" { } "touch $out");
     };
   };
 
@@ -203,6 +222,26 @@ let
       lib.any (lib.hasInfix "computer.network.pool") (failedAssertions badPool)
     ))
     (expect "images are never auto-pruned" (!enabled.virtualisation.docker.autoPrune.enable))
+    (expect "image options default to the lock's digest, tag and hash" (
+      lib.all (
+        k:
+        let
+          d = enabled.services.rakazo.images.${k};
+          l = imageLock.images.${k};
+        in
+        d.imageName == l.name && d.imageDigest == l.digest && d.imageTag == l.tag && d.outputHash == l.hash
+      ) (lib.attrNames imageLock.images)
+      && lib.elem enabled.services.rakazo.images.app enabled.system.extraDependencies
+    ))
+    (expect "a lock/upstream commit mismatch fails naming both commits" (
+      lib.any (
+        m: lib.hasInfix "commit ${imageLock.rev} but" m && lib.hasInfix "upstream is at ${otherCommit}" m
+      ) (failedAssertions revMismatch)
+    ))
+    (expect "image options are plain packages that can be swapped" (
+      swapped.services.rakazo.images.app.name == "fake-app-image"
+      && evaluates swapped != ""
+    ))
     (expect "Podman socket turned back on fails with a message naming services.rakazo" (
       lib.any (lib.hasInfix "services.rakazo") (failedAssertions podmanSocketBack)
     ))
