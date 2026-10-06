@@ -70,7 +70,7 @@ runCommand "rakazo-check-test"
       failed "fake server on $1 did not start"
     }
     servers=()
-    serve tcp:18080 '{"/": {}}'
+    serve tcp:18080 '{"/": {}, "/api/auth/ok": {"ok": true}}'
     serve tcp:18081 '{"/health": {"ok": true, "sandbox": "docker"}}'
 
     install -m 600 /dev/null secrets.env
@@ -148,6 +148,12 @@ runCommand "rakazo-check-test"
       expect api-down fail '^FAIL +health +the API'
     RAKAZO_CHECK_WEB_URL=http://127.0.0.1:18099 \
       expect web-down fail '^FAIL +health +the web UI'
+
+    # The web UI is up, but its proxy can't reach the API (the alias bug).
+    serve tcp:18082 '{"/": {}}'
+    RAKAZO_CHECK_WEB_URL=http://127.0.0.1:18082 \
+      expect web-proxy-broken fail '^FAIL +health +the web UI is up but can.t reach the API'
+
 
     # Same tag, different bytes: the container runs an image whose layers
     # differ from the locked tarball's.

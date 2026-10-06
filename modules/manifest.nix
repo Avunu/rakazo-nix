@@ -8,11 +8,16 @@
 # (ticket 04) diffs this, as JSON, against upstream's Compose file.
 #
 # Upstream's `computer` and `data-init` services are deliberately not
-# translated; the `ignored` attrset records why.
+# translated; the `ignored` attrset records why and what they say, and each
+# service's `ignoredDependsOn` lists the dependencies on them that the
+# module meets another way. `topLevel` is Compose's own volumes and networks.
 {
   webPort ? 5173,
   apiPort ? 3100,
-  computerMemory ? "1536m",
+  # The defaults below are upstream's: the drift check imports this file with
+  # no arguments (bar the tag) and diffs it against the Compose file, so a
+  # changed upstream default shows up. The module passes its own values.
+  computerMemory ? "2g",
   computerCpus ? "2",
   computerPidsLimit ? "2048",
   appTag, # the tag the lock pins, e.g. sha-<rev>
@@ -115,6 +120,10 @@ in
     # dependencies are provided by `rakazo-computer-image` and the supervisor
     # unit's appdata chown instead.
     dependsOn = { };
+    ignoredDependsOn = {
+      computer = "service_completed_successfully";
+      data-init = "service_completed_successfully";
+    };
     securityOptions = [ "no-new-privileges:true" ];
     capDrop = [ ];
     pidsLimit = "256";
@@ -141,9 +150,12 @@ in
       DATABASE_URL = null; # from rakazo-env's derived file
     };
     volumes = [ "rakazo_appdata:/data" ];
+    # Compose's order. Docker puts a container's service-name alias on the
+    # first network listed, and web, worker and the supervisor reach api by
+    # name over `app`.
     networks = [
-      "data"
       "app"
+      "data"
     ];
     ports = [ "127.0.0.1:${toString apiPort}:3100" ];
     healthcheck = {
@@ -156,6 +168,7 @@ in
       postgres = "service_healthy";
       supervisor = "service_healthy";
     };
+    ignoredDependsOn.data-init = "service_completed_successfully";
     securityOptions = [ "no-new-privileges:true" ];
     capDrop = [ "ALL" ];
     pidsLimit = "256";
@@ -189,6 +202,7 @@ in
       supervisor = "service_healthy";
       api = "service_healthy";
     };
+    ignoredDependsOn.data-init = "service_completed_successfully";
     securityOptions = [ "no-new-privileges:true" ];
     capDrop = [ "ALL" ];
     pidsLimit = "512";
@@ -235,8 +249,40 @@ in
   ignored = {
     # Pull-only stub: the computer image is loaded from the store under the
     # tag the supervisor asks for, so there is nothing to pull.
-    computer = "pull-only stub; the image is loaded by rakazo-computer-image";
+    computer = {
+      reason = "pull-only stub; the image is loaded by rakazo-computer-image";
+      image = "computer";
+      cmd = [ "true" ];
+      volumes = [ ];
+      networkMode = "none";
+      restart = "no";
+    };
     # One-time chown of the appdata volume; runs as the supervisor's preStart.
-    data-init = "one-time chown of the appdata volume";
+    data-init = {
+      reason = "one-time chown of the appdata volume";
+      image = "busybox";
+      cmd = [
+        "chown"
+        "-R"
+        "1000:1000"
+        "/data"
+      ];
+      volumes = [ "rakazo_appdata:/data" ];
+      networkMode = "none";
+      restart = "no";
+    };
+  };
+
+  # Compose's top-level `volumes` and `networks` (names without the
+  # project prefix; the module creates the networks itself, with subnets).
+  topLevel = {
+    volumes = [
+      "appdata"
+      "pgdata"
+    ];
+    networks = {
+      app.internal = false;
+      data.internal = true;
+    };
   };
 }

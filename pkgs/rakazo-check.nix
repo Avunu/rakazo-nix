@@ -161,7 +161,14 @@ writeShellApplication {
         ! jq -e '.ok == true' <<<"$health" >/dev/null; then
         fail health "the API at $api_url/health does not report ok" "read 'sudo rakazo logs api'"
       fi
-      ok health "web UI answers at $web_url and the API reports ok"
+      # The UI reaches the API through its own proxy by service name. The
+      # API answering on its own port doesn't prove that path works.
+      if ! health=$(curl -fsS --max-time 10 "$web_url/api/auth/ok" 2>/dev/null) ||
+        ! jq -e '.ok == true' <<<"$health" >/dev/null; then
+        fail health "the web UI is up but can't reach the API through its proxy ($web_url/api/auth/ok)" \
+          "check that api and web share the rakazo_app network: 'sudo docker inspect rakazo-api', then 'sudo rakazo logs web'"
+      fi
+      ok health "web UI answers at $web_url, reaches the API, and the API reports ok"
     }
 
     # layers_of <image id or ref>: the layer fingerprints Docker reports for a

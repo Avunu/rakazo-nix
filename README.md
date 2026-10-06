@@ -2,15 +2,22 @@
 
 A NixOS module that runs [Rakazo](https://github.com/elie222/rakazo) on this machine.
 
-Rakazo is an AI-agent app. It has an API, a background worker, a Postgres database, and a
+Rakazo is an AI-agent app. It has an API, a background worker, a Postgres database, a web UI and a
 "supervisor" that starts a Linux desktop (a "computer") in its own container for each bot. Upstream
 ships it as a Docker Compose stack: one file that describes all those containers and how they
-connect. This module runs that exact file as a systemd service, with a few changes:
+connect. This module runs the same services as NixOS containers (`virtualisation.oci-containers`
+on real Docker), one systemd unit each, all grouped under `rakazo.target`:
 
 - **Real Docker.** Rakazo needs Docker Engine 26 or newer. Enabling the module swaps Podman's
   Docker stand-in for real Docker. Podman keeps working for distrobox.
-- **Pinned code.** The Compose file, the image tags and the Docker daemon settings all come from
-  one upstream commit, recorded in `/etc/nixos/flake.lock`. A restart never changes what runs.
+- **Pinned bytes.** Every image is pinned by its content digest (a hash of the image itself, not a
+  tag that can be re-pushed) in `image-lock.json` in this repo. Nix downloads the images when the
+  system is *built*, so a failed download fails the build and never touches the running stack.
+- **Rollback from the Nix store.** The images live in `/nix/store`, so going back a generation
+  brings back the previous images without a registry.
+- **Upstream changes can't slip in.** The translation from upstream's Compose file to Nix is one
+  file, `modules/manifest.nix`. `nix flake check` fails if the pinned upstream Compose file says
+  something else, and `rakazo-update` refuses to move the pin to a commit that does.
 - **Secrets stay out of Nix.** Everything in your NixOS config ends up in `/nix/store`, which any
   user can read. So secrets are generated on the machine, in a file only root can read.
 - **Loopback only.** The web UI is at <http://127.0.0.1:5173>. Nothing is reachable from the
@@ -18,18 +25,15 @@ connect. This module runs that exact file as a systemd service, with a few chang
 
 ## Install
 
-Add two inputs to `/etc/nixos/flake.nix`: this flake, and upstream Rakazo pinned to a commit.
+Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input
+in its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input
+or a `rakazo-nixos.inputs.rakazo.follows` line. If you have them from an older version of this
+module, delete both.
 
 ```nix
 inputs = {
   rakazo-nixos.url = "github:<owner>/rakazo-nixos";
   rakazo-nixos.inputs.nixpkgs.follows = "nixpkgs";
-  rakazo-nixos.inputs.rakazo.follows = "rakazo";
-  # The commit is part of the URL on purpose: the hourly system-upgrade runs
-  # `nix flake update`, which can't move a commit written into the URL.
-  # Change it only with `rakazo-update`.
-  rakazo.url = "github:elie222/rakazo/<40-character commit>";
-  rakazo.flake = false;
 };
 ```
 
@@ -48,19 +52,27 @@ Rebuild (`sudo nixos-rebuild switch`), then run `rakazo-check`. Open <http://127
 register. **The first person to register becomes the owner of the whole install**, so do that
 yourself, right away.
 
-The first start downloads several GB of images, so it can take a few minutes.
+The build downloads several GB of images into the Nix store, and the first start loads them into
+Docker, so allow a few minutes.
+
+If you are moving from the older Compose-based module: the first switch stops the old stack
+(without deleting volumes) and starts the new containers on the same `rakazo_pgdata` and
+`rakazo_appdata` volumes. Your users, bots and bot homes carry over.
 
 ## Everyday commands
 
 | Command | What it does |
 | --- | --- |
 | `rakazo-check` | Checks every layer and names the first thing that's wrong. Exits non-zero on failure. |
-| `systemctl status rakazo` | Whether the stack started. `journalctl -u rakazo` has the details. |
-| `sudo rakazo ps` | `docker compose ps` for this stack. `rakazo` passes any arguments to `docker compose` with the right project, Compose file and env files. |
+| `systemctl status rakazo.target` | Whether the stack started. It is active only once every container is healthy and the web UI answers. |
+| `sudo rakazo ps` | The stack's containers and their status. |
 | `sudo rakazo logs -f api` | Follow one service's logs (`api`, `worker`, `web`, `supervisor`, `postgres`). |
-| `sudo systemctl restart rakazo` | Stop and start the stack. Stopping never deletes data. |
+| `sudo rakazo exec postgres pg_isready` | Run a command inside a service's container. Add `-i` to pipe input in, `-it` for a shell. |
+| `sudo systemctl restart rakazo.target` | Stop and start the stack. Stopping never deletes data. |
 
-`rakazo` needs sudo because Compose reads the secrets file.
+Each service is also its own unit, `docker-rakazo-<service>.service`, so
+`journalctl -u docker-rakazo-api` shows why one failed to start. `rakazo` needs sudo because it
+talks to Docker with the stack's powers.
 
 ### What `rakazo-check` checks
 
@@ -69,10 +81,13 @@ It runs these in order and stops at the first failure:
 1. **docker**: Docker is running and speaks API 1.45 or newer (not Podman).
 2. **secrets**: the secrets file exists, belongs to root, and is mode 600. With sudo, it also checks
    that every secret is set.
-3. **stack**: `postgres`, `supervisor`, `api`, `worker` and `web` are running and healthy, and no
-   port is open beyond 127.0.0.1.
+3. **stack**: `rakazo.target` is active; `postgres`, `supervisor`, `api`, `worker` and `web` are
+   running and healthy; and no port is open beyond 127.0.0.1.
 4. **health**: the web UI answers, and the API's `/health` reports ok.
-5. **images**: the containers run the configured `sha-<commit>` tags.
+5. **images**: each container, and the computer image the supervisor starts bots from, runs the
+   bytes the lock pins. It compares the image's layers with the ones in the locked tarball, so a
+   re-pushed tag can't pass. On a mismatch it names the container and suggests
+   `systemctl restart rakazo.target`.
 6. **backups**: the newest backup is less than two days old. This one only warns.
 
 Each failure prints a `next:` line saying what to try.
@@ -103,8 +118,7 @@ All under `services.rakazo`:
 | `enable` | `false` | Run Rakazo. |
 | `dockerUsers` | `[ ]` | Users added to the `docker` group. That group has root-level power over the machine. |
 | `webPort` / `apiPort` | `5173` / `3100` | Ports on 127.0.0.1. |
-| `imageTag` | `sha-<locked commit>` | App image tag. `edge` is refused because it changes with every upstream merge. |
-| `computerImageTag` | same as `imageTag` | Bot desktop image tag. |
+| `images.<app\|computer\|postgres\|busybox>` | the image in `image-lock.json` | The image tarball for each image. Tests and emergencies can swap one; normally leave it alone. |
 | `computer.memory` | `"1536m"` | Memory per bot computer. Upstream uses `2g`. This is lower so a few bots leave room for your own work. |
 | `computer.cpus` | `2` | CPU cores per bot computer. |
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
@@ -126,6 +140,9 @@ All under `services.rakazo`:
 database once and ignores them after that. Change signups later in the admin settings in the UI.
 
 A computer limit set to `"none"` removes that limit.
+
+`composeFile`, `imageTag` and `computerImageTag` no longer exist. Setting one fails the build with
+a message pointing to `images` and the lock.
 
 Example:
 
@@ -162,10 +179,10 @@ They keep their old addresses until you do. Bot homes live on the `rakazo_appdat
 is lost:
 
 ```sh
-sudo systemctl stop rakazo
+sudo systemctl stop rakazo.target
 sudo docker rm -f $(sudo docker ps -aq --filter name=rakazo-bot-)
 sudo docker network rm $(sudo docker network ls -q --filter name=rakazo-computer-)
-sudo systemctl start rakazo
+sudo systemctl start rakazo.target
 ```
 
 The supervisor creates the bot computers again, from the pool, the next time a bot needs one.
@@ -228,8 +245,8 @@ The backup doesn't include the secrets file. Keep `ENCRYPTION_KEY` safe separate
 ### Restoring
 
 This replaces the current database and app data with a backup. Run everything in a root shell
-(`sudo -i`). These steps were rehearsed on a throwaway copy of the stack: a user and a bot were
-backed up, restored into a brand-new stack, and were both there afterwards. That rehearsal ran the
+(`sudo -i`). These steps were rehearsed on a throwaway copy of the older Compose-based stack: a user and a bot
+were backed up, restored into a brand-new stack, and were both there afterwards. That rehearsal ran the
 app-data step inside a container rather than as root, so the first restore on the real install is
 still worth watching.
 
@@ -237,19 +254,19 @@ still worth watching.
 b=/var/backups/rakazo/20260924T031500Z   # the backup to restore
 (cd "$b" && sha256sum -c SHA256SUMS)       # both files should say OK
 
-systemctl stop rakazo                      # takes the containers down; volumes stay
-rakazo up --detach --wait postgres         # just the database
+systemctl stop rakazo.target               # takes the containers down; volumes stay
+systemctl start docker-rakazo-postgres     # just the database
 
 # Replace the database with the one in the backup.
-rakazo exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-rakazo exec -T postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <"$b/rakazo.dump"
+rakazo exec postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+rakazo exec -i postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <"$b/rakazo.dump"
 
 # Replace the app data.
 v=$(docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
 find "$v" -mindepth 1 -delete
 tar -xzf "$b/appdata.tgz" --numeric-owner -C "$v"
 
-systemctl start rakazo
+systemctl start rakazo.target
 rakazo-check
 ```
 
@@ -259,54 +276,95 @@ decrypted.
 
 ## Upgrading
 
-Upstream publishes images for each commit on main about 5 to 10 minutes after it merges, and a
-cancelled build never publishes any. `rakazo-update` only moves you to a commit whose images exist.
+Upgrading is done in a checkout of this repo, not on `/etc/nixos`. Upstream publishes images for
+each commit on main about 5 to 10 minutes after it merges, and a cancelled build never publishes
+any. `rakazo-update` only moves you to a commit whose images exist.
 
-```sh
-sudo rakazo-update                 # newest commit on main with published images
-sudo rakazo-update 64c9b64         # or a specific commit; refused if its images are missing
-sudo rakazo-update --dry-run       # just show what it would pick
-```
+1. **Back up first.** `sudo systemctl start rakazo-backup`. Database migrations run forward when the
+   API starts and are one-way: going back a generation restores the old images but *not* the old
+   database schema, so the backup is your way back from a bad migration.
+2. **Run the update** in your checkout of this repo (it needs no root):
 
-It writes the commit into the `rakazo.url` line of `/etc/nixos/flake.nix`, runs `nix flake lock`,
-and keeps copies of both files in `/var/lib/rakazo/update-backups/<time>/`. If anything fails, it
-puts both files back. It never rebuilds on its own. It prints the next steps:
+   ```sh
+   rakazo-update                 # newest commit on main with published images
+   rakazo-update 64c9b64         # or a specific commit; refused if its images are missing
+   rakazo-update --dry-run       # just show what it would pick
+   ```
 
-```sh
-sudo nixos-rebuild switch
-rakazo-check
-```
+   It looks up each image's digest in the registry, computes the Nix hashes (this downloads any
+   image that changed, so the first run can take a while), writes `image-lock.json`, moves the
+   `rakazo` input in `flake.lock`, and then builds the drift check. It never commits, pushes or
+   rebuilds. If anything goes wrong, both files are put back exactly as they were.
+3. **Review, commit and push.** `git diff` shows the new commit, digests and hashes.
+4. **Rebuild the host** (`sudo nixos-rebuild switch --flake /etc/nixos`, or your usual route; the
+   hourly `system-upgrade` brings in whatever this repo has pinned). The build fetches the new
+   images first. On the switch, only the containers whose definition changed restart (the app
+   containers); Postgres keeps running.
+5. Run `rakazo-check`. It confirms the new digests are the ones running.
 
-On the rebuild, the `rakazo` service **reloads** instead of restarting. A reload downloads the new
-images first, then recreates only the containers whose image changed (api, worker, web, supervisor)
-and waits for them to become healthy. Postgres is pinned separately in upstream's Compose file, so
-it's left alone. If the download fails, the old containers keep running and the service reports
-the error.
+### When `rakazo-update` refuses because of drift
 
-The hourly `system-upgrade` job won't upgrade Rakazo for you. The commit is written into the URL,
-and `nix flake update` can't move that.
+If upstream changed its Compose file (a new variable, a new service, a changed health check, a
+different Postgres digest...), the pin doesn't move. `rakazo-update` prints a diff grouped by
+service and field, and leaves your files as they were. That diff is your to-do list: change
+`modules/manifest.nix` to match (and `modules/rakazo.nix` if a new field needs wiring up), run
+`nix flake check` until `compose-drift` agrees, and run `rakazo-update` again. The drift check
+itself also runs in `nix flake check`, so a manifest that has fallen behind never goes unnoticed.
 
 ## Rolling back
 
-Either:
+`sudo nixos-rebuild switch --rollback` (or pick the previous generation at boot) brings back the
+previous images from the Nix store, with no registry access, even after Docker's cache has been
+pruned. `rakazo-check` then passes against the previous lock. In the repo, `git revert` the update
+commit so the next build agrees.
 
-- `sudo nixos-rebuild switch --rollback` (or pick the previous generation at boot), or
-- copy `flake.nix` and `flake.lock` back from `/var/lib/rakazo/update-backups/<time>/` into
-  `/etc/nixos` and rebuild.
+A rollback restores code, not the database schema (see step 1 above). If an upgrade went badly,
+restoring the backup taken before it is the safer route.
 
-Both bring back the old image tags and Docker settings. The old images are still on disk, because
-nothing here prunes them, so a rollback doesn't need to download anything.
+## Disk use, generations and Docker pruning
 
-One caveat: when the API starts it applies database migrations. A rollback puts back the old code
-but not the old database schema. If an upgrade went badly, restoring the backup taken before it is
-the safer route.
+Every image is kept in the Nix store *and*, for the running version, unpacked in Docker. That
+duplicates the running version's images, about 6.7 GB at the time of writing. Older versions live
+only in the store, one full tarball per image per generation.
+
+- **Docker prunes by itself.** The module turns on `virtualisation.docker.autoPrune` (weekly, with
+  `--all`, never touching volumes), so Docker keeps only images in use. Rollback doesn't need
+  Docker's cache because the store has the images. After a prune, the stack still starts: the
+  images load from the store again, including the computer image.
+- **Old generations keep their images alive.** Deleting old generations and then running garbage
+  collection (`nix-collect-garbage -d`, or `nix-collect-garbage --delete-older-than 30d`) frees the
+  store copies. It also removes those rollback points.
+- **Cap generations in your host config.** The module doesn't set this, because a service module
+  shouldn't decide how your machine collects garbage:
+
+  ```nix
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 30d";
+  };
+  boot.loader.systemd-boot.configurationLimit = 10; # or your boot loader's equivalent
+  ```
+
+## Things that work differently from before
+
+- **`live-restore` no longer keeps containers up across a Docker restart.** Each container's unit
+  runs a foreground `docker run`. If `dockerd` restarts, that command exits and systemd starts the
+  container again, so there is a short outage. Ordinary rebuilds rarely restart Docker.
+- **Start order follows health.** Postgres, the supervisor and the API each count as started only
+  once Docker reports them healthy, and the web unit only once the UI answers on loopback.
+  Everything is bounded by `startTimeout`; a container that turns unhealthy or runs out of time
+  fails its unit instead of hanging the switch.
 
 ## Troubleshooting
 
 - **`rakazo-check` says the socket is Podman's.** The module isn't enabled, or something turned
   Podman's Docker socket back on. The build should have failed in that case; check `local.nix`.
-- **The unit failed to start.** `journalctl -u rakazo -n 50` shows the Compose output.
-  `sudo rakazo ps` shows which container is unhealthy, and `sudo rakazo logs <service>` explains why.
+- **The stack failed to start.** `systemctl status rakazo.target` shows which unit failed.
+  `sudo rakazo ps` shows which container is unhealthy, `journalctl -u docker-rakazo-<service>`
+  shows the unit's story, and `sudo rakazo logs <service>` shows the container's own output.
+- **`rakazo-check` says an image doesn't match the lock.** The container is running older bytes
+  than the system you built. `sudo systemctl restart rakazo.target` reloads them from the store.
 - **The hourly system upgrade stopped updating.** While `/etc/nixos` takes this flake from a local
   checkout (`git+file:`), uncommitted changes in that checkout make `nix flake update` refuse to
   write the lock file. That skips every update, nixpkgs included. Commit or stash, and the next
@@ -314,7 +372,9 @@ the safer route.
 
 ## Development
 
-`nix flake check` evaluates a NixOS system with the module on and off, checks the options reach
-the settings file, and runs `rakazo-check` and `rakazo-secrets` against fakes. It can't run the
-real stack, because the Nix build sandbox has no network to pull images. For that, run
-`rakazo-check` on the machine.
+`nix flake check` evaluates a NixOS system with the module on and off, boots a VM that runs the
+whole container stack with tiny stand-in images (start order, health waits, networks, volumes,
+secrets, pruning), runs `rakazo-check` and `rakazo-secrets` against fakes, and runs the drift check
+against upstream's pinned Compose file (plus a companion test that feeds it modified copies and
+expects it to fail). It never downloads the real multi-GB images. Building the host's toplevel
+does, which proves the fetch. For the real stack, run `rakazo-check` on the machine.

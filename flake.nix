@@ -21,6 +21,13 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      lock = builtins.fromJSON (builtins.readFile ./image-lock.json);
+      # The service manifest as JSON, for the drift check. A plain build
+      # input: nothing at evaluation waits on it.
+      manifestJson = pkgs.writeText "rakazo-manifest.json" (
+        builtins.toJSON (import ./modules/manifest.nix { appTag = lock.images.app.tag; })
+      );
+      composeFile = "${rakazo}/infra/compose/docker-compose.images.yml";
     in
     {
       nixosModules.rakazo =
@@ -37,6 +44,7 @@
           inherit (self.packages.${system}) rakazo-secrets;
         };
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
+        compose-drift = pkgs.callPackage ./pkgs/compose-drift.nix { };
         beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };
         default = self.packages.${system}.rakazo-check;
       };
@@ -49,6 +57,19 @@
           inherit (self.packages.${system}) rakazo-secrets;
         };
         rakazo-update = self.packages.${system}.rakazo-update;
+        # Upstream's Compose file at the pinned commit against the manifest;
+        # a failure prints the to-do list for an upgrade.
+        compose-drift = pkgs.runCommand "compose-drift" { } ''
+          ${self.packages.${system}.compose-drift}/bin/compose-drift \
+            ${composeFile} ${manifestJson} ${./image-lock.json} ${rakazo.rev}
+          touch $out
+        '';
+        compose-drift-detects = pkgs.callPackage ./tests/compose-drift.nix {
+          inherit composeFile manifestJson;
+          inherit (self.packages.${system}) compose-drift;
+          lockFile = ./image-lock.json;
+          rev = rakazo.rev;
+        };
         beeper-bridge = self.packages.${system}.beeper-bridge;
         beeper-bridge-service = pkgs.callPackage ./tests/beeper-bridge.nix {
           rakazoModule = self.nixosModules.rakazo;

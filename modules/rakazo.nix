@@ -47,7 +47,7 @@ let
     computerPidsLimit = toString cfg.computer.pidsLimit;
     appTag = imageLock.images.app.tag;
   };
-  services = builtins.removeAttrs fullManifest [ "ignored" ];
+  services = builtins.removeAttrs fullManifest [ "ignored" "topLevel" ];
 
   secretsPath = if cfg.secretsFile == null then "${cfg.stateDir}/secrets.env" else cfg.secretsFile;
   # Values that combine secrets (DATABASE_URL, built from the Postgres
@@ -733,9 +733,6 @@ in
             ++ lib.optionals entry.env_file [ derivedEnvFile ];
           volumes = entry.volumes;
           ports = entry.ports;
-          # The manifest uses Compose's network names; the real networks are
-          # rakazo-networks' rakazo_<name>.
-          networks = map (n: "rakazo_${n}") entry.networks;
           dependsOn = map (s: "rakazo-${s}") (
             lib.filter (s: lib.elem s (lib.attrNames services)) (lib.attrNames entry.dependsOn)
           );
@@ -747,8 +744,11 @@ in
             ++ lib.optionals (entry.memLimit != null) [ "--memory=${entry.memLimit}" ]
             # Compose gives each container its service name as a DNS alias on
             # every network it joins; replicate that so upstream's service-name
-            # URLs (http://api:3100, http://supervisor:7091) still resolve.
-            ++ [ "--network-alias=${service}" ]
+            # URLs (http://api:3100, http://supervisor:7091) still resolve. A
+            # plain --network-alias only reaches the first network listed, so
+            # each network carries its own alias. The manifest uses Compose's
+            # network names; the real networks are rakazo-networks' rakazo_<name>.
+            ++ map (n: "--network=name=rakazo_${n},alias=${service}") entry.networks
             ++ lib.optionals (entry.healthcheck != null) [
               "--health-cmd=${entry.healthcheck.test}"
               "--health-interval=${entry.healthcheck.interval}"

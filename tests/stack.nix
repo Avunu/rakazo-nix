@@ -214,6 +214,18 @@ testers.runNixOSTest {
           machine.fail("curl -m 5 -f http://${vmIp}:5173/")
           machine.fail("curl -m 5 -f http://${vmIp}:3100/health")
 
+      with subtest("containers resolve each other by service name"):
+          # Upstream's URLs use service names (http://api:3100, postgres...).
+          # The alias lands on the first network a container lists, so a
+          # wrong order breaks the UI's proxy to the API while the API itself
+          # still answers on its published port.
+          for src, dst in [
+              ("web", "api"), ("worker", "api"), ("web", "supervisor"),
+              ("worker", "supervisor"), ("api", "supervisor"), ("api", "postgres"),
+              ("worker", "postgres"),
+          ]:
+              machine.succeed(f"docker exec rakazo-{src} nslookup {dst}")
+
       with subtest("api starts only after postgres is healthy, with no api restarts"):
           # The postgres stand-in needs a few health-check rounds before it
           # accepts connections; the api unit may not start (or restart)
