@@ -35,7 +35,6 @@
         rakazo-secrets = pkgs.callPackage ./pkgs/rakazo-secrets.nix { };
         rakazo-check = pkgs.callPackage ./pkgs/rakazo-check.nix {
           inherit (self.packages.${system}) rakazo-secrets;
-          imageTag = "sha-${rakazo.rev}";
         };
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
         beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };

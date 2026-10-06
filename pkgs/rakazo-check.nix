@@ -10,8 +10,9 @@
   secretsFile ? "/var/lib/rakazo/secrets.env",
   webPort ? 5173,
   apiPort ? 3100,
-  imageTag,
-  postgresTag ? "16",
+  # JSON from pkgs/expected-images.nix: which image each container should
+  # run, and the layers of each locked image. Null skips the image check.
+  expectedImages ? null,
   backupDir ? "/var/backups/rakazo",
 }:
 writeShellApplication {
@@ -28,8 +29,7 @@ writeShellApplication {
     secrets=''${RAKAZO_CHECK_SECRETS_FILE:-${secretsFile}}
     web_url=''${RAKAZO_CHECK_WEB_URL:-http://127.0.0.1:${toString webPort}}
     api_url=''${RAKAZO_CHECK_API_URL:-http://127.0.0.1:${toString apiPort}}
-    image_tag=''${RAKAZO_CHECK_IMAGE_TAG:-${imageTag}}
-    postgres_tag=''${RAKAZO_CHECK_POSTGRES_TAG:-${postgresTag}}
+    expected=''${RAKAZO_CHECK_EXPECTED_IMAGES-${if expectedImages == null then "" else expectedImages}}
     # Empty means backups are off and the check is skipped.
     backup_dir=''${RAKAZO_CHECK_BACKUP_DIR-${backupDir}}
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
@@ -164,19 +164,41 @@ writeShellApplication {
       ok health "web UI answers at $web_url and the API reports ok"
     }
 
+    # layers_of <image id or ref>: the layer fingerprints Docker reports for a
+    # loaded image. They match the locked tarball's under both Docker image
+    # stores; the image ID itself does not (the containerd store derives it
+    # from the manifest it builds while loading).
+    layers_of() {
+      docker_get "http://docker/images/$1/json" 2>/dev/null | jq -c '.RootFS.Layers'
+    }
+
     check_images() {
-      local service c image want
-      for service in postgres api worker web supervisor; do
-        want=$image_tag
-        [ "$service" = postgres ] && want=$postgres_tag
+      local service key want got c id digest ref
+      if [ -z "$expected" ]; then
+        warn images "no pinned images configured, so the running digests were not checked"           "run the rakazo-check that services.rakazo installs"
+        return 0
+      fi
+      for service in "''${services[@]}"; do
+        key=$(jq -r --arg s "$service" '.containers[$s]' "$expected")
+        want=$(jq -c --arg k "$key" '.images[$k].layers' "$expected")
+        digest=$(jq -r --arg k "$key" '.images[$k].digest' "$expected")
         c=$(container "$service")
-        image=$(jq -r '.Image // ""' <<<"$c")
-        if [ "''${image##*:}" != "$want" ]; then
-          fail images "$service runs '$image', not the pinned tag $want" \
-            "rebuild so the container restarts with the image pinned in image-lock.json"
+        id=$(jq -r '.ImageID // ""' <<<"$c")
+        got=$(layers_of "$id") || got=""
+        if [ "$got" != "$want" ]; then
+          fail images "$service runs image ''${id:-unknown}, not the locked $key image $digest"             "sudo systemctl restart rakazo.target (the units reload the locked images from the Nix store)"
         fi
       done
-      ok images "all containers run the image the lock pins (app tag $image_tag)"
+      ref=$(jq -r '.images.computer.ref' "$expected")
+      digest=$(jq -r '.images.computer.digest' "$expected")
+      want=$(jq -c '.images.computer.layers' "$expected")
+      if ! got=$(layers_of "$ref") || [ -z "$got" ]; then
+        fail images "the computer image $ref is not loaded in Docker"           "sudo systemctl restart rakazo-computer-image, or the whole stack with 'sudo systemctl restart rakazo.target'"
+      fi
+      if [ "$got" != "$want" ]; then
+        fail images "the computer image $ref is not the locked one ($digest)"           "sudo systemctl restart rakazo-computer-image, or the whole stack with 'sudo systemctl restart rakazo.target'"
+      fi
+      ok images "every container and the computer image match the digests in the lock"
     }
 
     check_backups() {

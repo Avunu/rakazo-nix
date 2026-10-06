@@ -21,17 +21,37 @@ runCommand "rakazo-check-test"
     # A healthy stack, as Docker's /containers/json reports it. Containers are
     # named rakazo-<service> and carry no Compose labels.
     app=ghcr.io/elie222/rakazo/app:$tag
+    computer=ghcr.io/elie222/rakazo/computer:$tag
+    appid=sha256:$(printf 'a%.0s' $(seq 64))
+    pgid=sha256:$(printf 'b%.0s' $(seq 64))
+    oldid=sha256:$(printf 'd%.0s' $(seq 64))
+    layer() { echo "sha256:$(printf "$1%.0s" $(seq 64))"; }
     cat >healthy.json <<EOF
     [
-      {"Names":["/rakazo-postgres"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"postgres:16","Created":1,"Ports":[]},
-      {"Names":["/rakazo-supervisor"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"$app","Created":2,"Ports":[]},
-      {"Names":["/rakazo-api"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":3,
+      {"Names":["/rakazo-postgres"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"postgres:16","ImageID":"$pgid","Created":1,"Ports":[]},
+      {"Names":["/rakazo-supervisor"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"$app","ImageID":"$appid","Created":2,"Ports":[]},
+      {"Names":["/rakazo-api"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","ImageID":"$appid","Created":3,
        "Ports":[{"IP":"127.0.0.1","PrivatePort":3100,"PublicPort":3100,"Type":"tcp"}]},
-      {"Names":["/rakazo-worker"],"State":"running","Status":"Up 2 minutes","Image":"$app","Created":4,"Ports":[]},
-      {"Names":["/rakazo-web"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":4,
+      {"Names":["/rakazo-worker"],"State":"running","Status":"Up 2 minutes","Image":"$app","ImageID":"$appid","Created":4,"Ports":[]},
+      {"Names":["/rakazo-web"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","ImageID":"$appid","Created":4,
        "Ports":[{"IP":"127.0.0.1","PrivatePort":5173,"PublicPort":5173,"Type":"tcp"}]}
     ]
     EOF
+    # What the lock says the running images are: the layers of each tarball.
+    cat >expected.json <<EOF
+    {"containers":{"postgres":"postgres","supervisor":"app","api":"app","worker":"app","web":"app"},
+     "images":{
+       "app":{"ref":"$app","digest":"sha256:lockedapp","layers":["$(layer 1)","$(layer 2)"]},
+       "computer":{"ref":"$computer","digest":"sha256:lockedcomputer","layers":["$(layer 3)"]},
+       "postgres":{"ref":"postgres:16","digest":"sha256:lockedpg","layers":["$(layer 4)"]}}}
+    EOF
+    # What Docker reports for the loaded images, by image ID or reference.
+    healthy_images=$(jq -nc \
+      --arg app "/images/$appid/json" --arg pg "/images/$pgid/json" \
+      --arg old "/images/$oldid/json" --arg comp "/images/$computer/json" \
+      --arg l1 "$(layer 1)" --arg l2 "$(layer 2)" --arg l3 "$(layer 3)" --arg l4 "$(layer 4)" --arg l9 "$(layer 9)" \
+      '{($app): {RootFS: {Layers: [$l1, $l2]}}, ($pg): {RootFS: {Layers: [$l4]}},
+        ($old): {RootFS: {Layers: [$l1, $l9]}}, ($comp): {RootFS: {Layers: [$l3]}}}')
     docker_version='{"ApiVersion":"1.51","Components":[{"Name":"Engine","Version":"29.0.1"}]}'
 
     # serve <listen> <routes-json>: starts a fake server and waits for it.
@@ -64,15 +84,16 @@ runCommand "rakazo-check-test"
     export RAKAZO_CHECK_SECRETS_FILE=$PWD/secrets.env
     export RAKAZO_CHECK_WEB_URL=http://127.0.0.1:18080
     export RAKAZO_CHECK_API_URL=http://127.0.0.1:18081
-    export RAKAZO_CHECK_IMAGE_TAG=$tag
-    export RAKAZO_CHECK_POSTGRES_TAG=16
+    export RAKAZO_CHECK_EXPECTED_IMAGES=$PWD/expected.json
     export RAKAZO_CHECK_BACKUP_DIR=$PWD/backups
 
-    # expect <case> <want-exit: 0|fail> <output-pattern> [<version-json> [<containers-json>]]
+    # expect <case> <want-exit: 0|fail> <output-pattern> [<version-json> [<containers-json> [<images-json>]]]
     expect() {
       local name=$1 want=$2 pattern=$3 version=''${4:-$docker_version} containers=''${5:-$(cat healthy.json)}
+      local images=''${6:-$healthy_images}
       local sock=$PWD/$name.sock code=0
-      serve "unix:$sock" "{\"/version\": $version, \"/containers/json\": $containers}"
+      serve "unix:$sock" "$(jq -nc --argjson v "$version" --argjson c "$containers" --argjson i "$images" \
+        '{"/version": $v, "/containers/json": $c} + $i')"
       output=$(RAKAZO_DOCKER_SOCKET=$sock rakazo-check 2>&1) || code=$?
       echo "--- $name (exit $code)"; echo "$output"
       if [ "$want" = 0 ] && [ "$code" -ne 0 ]; then failed "$name: expected success"; fi
@@ -128,10 +149,22 @@ runCommand "rakazo-check-test"
     RAKAZO_CHECK_WEB_URL=http://127.0.0.1:18099 \
       expect web-down fail '^FAIL +health +the web UI'
 
-    expect wrong-tag fail '^FAIL +images +web runs .*:edge' \
-      "" "$(broken "$(service web).Image = \"ghcr.io/elie222/rakazo/app:edge\"")"
-    expect wrong-postgres-tag fail '^FAIL +images +postgres runs' \
-      "" "$(broken "$(service postgres).Image = \"postgres:17\"")"
+    # Same tag, different bytes: the container runs an image whose layers
+    # differ from the locked tarball's.
+    expect wrong-bytes fail '^FAIL +images +web runs image sha256:d+, not the locked app image sha256:lockedapp' \
+      "" "$(broken "$(service web).ImageID = \"$oldid\"")"
+    expect wrong-postgres fail '^FAIL +images +postgres runs image .*locked postgres image sha256:lockedpg' \
+      "" "$(broken "$(service postgres).ImageID = \"$appid\"")"
+    expect image-gone fail '^FAIL +images +api runs image sha256:' \
+      "" "$(broken "$(service api).ImageID = \"sha256:$(printf 'e%.0s' $(seq 64))\"")"
+    expect restart-hint fail 'next: .*systemctl restart rakazo.target' \
+      "" "$(broken "$(service web).ImageID = \"$oldid\"")"
+
+    # The supervisor starts bot computers from this image, so it counts too.
+    expect computer-missing fail '^FAIL +images +the computer image .* is not loaded' \
+      "" "" "$(jq -c "del(.[\"/images/$computer/json\"])" <<<"$healthy_images")"
+    expect computer-wrong fail '^FAIL +images +the computer image .* is not the locked one \(sha256:lockedcomputer\)' \
+      "" "" "$(jq -c ".[\"/images/$computer/json\"].RootFS.Layers = [\"$(layer 9)\"]" <<<"$healthy_images")"
 
     # Backups only warn: rakazo-check still passes.
     touch -d '3 days ago' backups/20260920T030000Z

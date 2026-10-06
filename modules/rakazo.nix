@@ -255,8 +255,11 @@ let
       webPort
       apiPort
       ;
-    imageTag = imageLock.images.app.tag;
-    postgresTag = imageLock.images.postgres.tag;
+    expectedImages = pkgs.callPackage ../pkgs/expected-images.nix { } {
+      containers = lib.mapAttrs (_: entry: entry.image) services;
+      images = cfg.images;
+      lock = imageLock.images;
+    };
     secretsFile = secretsPath;
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
   };
