@@ -16,8 +16,8 @@
     "postgres": {
       "name": "postgres",
       "tag": "16",
-      "digest": "sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54",
-      "hash": "sha256-aiEUCVOqA5h0Sf9uoLDzROgkpbXFsl/xmESp6Tltwr4="
+      "digest": "sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5",
+      "hash": "sha256-+H5olEsCoqTkvsNANO60297ldw/6xYBwePKXRqRVDY8="
     },
     "busybox": {
       "name": "busybox",

@@ -11,7 +11,7 @@
   webPort ? 5173,
   apiPort ? 3100,
   imageTag,
-  computerImageTag ? imageTag,
+  postgresTag ? "16",
   backupDir ? "/var/backups/rakazo",
 }:
 writeShellApplication {
@@ -29,13 +29,12 @@ writeShellApplication {
     web_url=''${RAKAZO_CHECK_WEB_URL:-http://127.0.0.1:${toString webPort}}
     api_url=''${RAKAZO_CHECK_API_URL:-http://127.0.0.1:${toString apiPort}}
     image_tag=''${RAKAZO_CHECK_IMAGE_TAG:-${imageTag}}
-    computer_image_tag=''${RAKAZO_CHECK_COMPUTER_IMAGE_TAG:-${computerImageTag}}
+    postgres_tag=''${RAKAZO_CHECK_POSTGRES_TAG:-${postgresTag}}
     # Empty means backups are off and the check is skipped.
     backup_dir=''${RAKAZO_CHECK_BACKUP_DIR-${backupDir}}
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
-    project=''${RAKAZO_CHECK_PROJECT:-rakazo}
 
-    # The Compose services that stay up; computer and data-init run once and exit.
+    # The long-running services; each container is named rakazo-<service>.
     services=(postgres supervisor api worker web)
 
     ok() { printf 'ok    %-8s %s\n' "$1" "$2"; }
@@ -82,12 +81,12 @@ writeShellApplication {
       local problem uid perms
       if ! [ -e "$secrets" ]; then
         fail secrets "$secrets does not exist" \
-          "start the service ('sudo systemctl start rakazo'); it creates the file on first start"
+          "start the stack ('sudo systemctl start rakazo.target'); it creates the file on first start"
       fi
       if [ -r "$secrets" ]; then
         problem=$(rakazo-secrets validate "$secrets" 2>&1 >/dev/null) ||
           fail secrets "''${problem#rakazo-secrets: }" \
-            "fix the file (it must be root-owned, mode 600, with every secret set), then 'sudo systemctl restart rakazo'"
+            "fix the file (it must be root-owned, mode 600, with every secret set), then 'sudo systemctl restart rakazo.target'"
         ok secrets "$secrets is root-only with every secret set"
         return
       fi
@@ -103,31 +102,36 @@ writeShellApplication {
     containers=""
     load_containers() {
       containers=$(docker_get --get http://docker/containers/json --data-urlencode all=1 \
-        --data-urlencode "filters={\"label\":[\"com.docker.compose.project=$project\"]}") ||
+        --data-urlencode "filters={\"name\":[\"rakazo-\"]}") ||
         fail stack "could not list containers from Docker" "check 'systemctl status docker.service'"
     }
 
-    # container <service>: the newest container of that Compose service, or nothing.
+    # container <service>: the container named rakazo-<service>, or nothing.
     container() {
-      jq -c --arg s "$1" \
-        '[.[] | select(.Labels["com.docker.compose.service"] == $s)] | sort_by(.Created) | last // empty' \
+      jq -c --arg s "rakazo-$1" \
+        '[.[] | select(.Names | index("/" + $s))] | last // empty' \
         <<<"$containers"
     }
 
     check_stack() {
       local service c state status exposed
+      if [ -d /run/systemd/system ]; then
+        systemctl is-active --quiet rakazo.target ||
+          fail stack "rakazo.target is not active" \
+            "check 'systemctl status rakazo.target' and 'journalctl -u docker-rakazo-api'"
+      fi
       load_containers
       for service in "''${services[@]}"; do
         c=$(container "$service")
         if [ -z "$c" ]; then
           fail stack "the $service container does not exist" \
-            "start the stack with 'sudo systemctl start rakazo', then read 'journalctl -u rakazo'"
+            "start the stack with 'sudo systemctl start rakazo.target', then read 'journalctl -u docker-rakazo-$service'"
         fi
         state=$(jq -r .State <<<"$c")
         status=$(jq -r .Status <<<"$c")
         if [ "$state" != running ]; then
           fail stack "$service is $state ($status)" \
-            "read 'sudo rakazo logs $service', then 'sudo systemctl restart rakazo'"
+            "read 'sudo rakazo logs $service', then 'sudo systemctl restart rakazo.target'"
         fi
         case $status in
           *"(unhealthy)"*)
@@ -144,9 +148,9 @@ writeShellApplication {
         | "\(.IP):\(.PublicPort)"] | unique | join(", ")' <<<"$containers")
       if [ -n "$exposed" ]; then
         fail stack "a container is published on a non-loopback address ($exposed)" \
-          "check services.rakazo.composeFile; Rakazo must only listen on 127.0.0.1"
+          "check the module's ports; Rakazo must only listen on 127.0.0.1"
       fi
-      ok stack "''${services[*]} running and healthy, loopback only"
+      ok stack "''${services[*]} running and healthy, rakazo.target active, loopback only"
     }
 
     check_health() {
@@ -162,24 +166,17 @@ writeShellApplication {
 
     check_images() {
       local service c image want
-      for service in api worker web supervisor computer; do
+      for service in postgres api worker web supervisor; do
         want=$image_tag
-        [ "$service" = computer ] && want=$computer_image_tag
+        [ "$service" = postgres ] && want=$postgres_tag
         c=$(container "$service")
-        # computer only pulls the image and exits, so a container prune may
-        # have removed it; that isn't a fault.
-        [ "$service" = computer ] && [ -z "$c" ] && continue
         image=$(jq -r '.Image // ""' <<<"$c")
         if [ "''${image##*:}" != "$want" ]; then
-          fail images "$service runs '$image', not tag $want" \
-            "rebuild so the service reloads ('sudo systemctl reload rakazo' pulls and recreates)"
+          fail images "$service runs '$image', not the pinned tag $want" \
+            "rebuild so the container restarts with the image pinned in image-lock.json"
         fi
       done
-      if [ "$computer_image_tag" = "$image_tag" ]; then
-        ok images "app and computer images run $image_tag"
-      else
-        ok images "app images run $image_tag, computer $computer_image_tag"
-      fi
+      ok images "all containers run the image the lock pins (app tag $image_tag)"
     }
 
     check_backups() {

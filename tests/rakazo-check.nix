@@ -18,18 +18,17 @@ runCommand "rakazo-check-test"
     tag=sha-0123456789abcdef0123456789abcdef01234567
     failed() { echo "FAILED: $*"; exit 1; }
 
-    # A healthy stack, as Docker's /containers/json reports it.
+    # A healthy stack, as Docker's /containers/json reports it. Containers are
+    # named rakazo-<service> and carry no Compose labels.
     app=ghcr.io/elie222/rakazo/app:$tag
     cat >healthy.json <<EOF
     [
-      {"Labels":{"com.docker.compose.service":"postgres"},"State":"running","Status":"Up 3 minutes (healthy)","Image":"postgres:16@sha256:e17e","Created":1,"Ports":[]},
-      {"Labels":{"com.docker.compose.service":"computer"},"State":"exited","Status":"Exited (0) 3 minutes ago","Image":"ghcr.io/elie222/rakazo/computer:$tag","Created":1,"Ports":[]},
-      {"Labels":{"com.docker.compose.service":"data-init"},"State":"exited","Status":"Exited (0) 3 minutes ago","Image":"busybox:1","Created":1,"Ports":[]},
-      {"Labels":{"com.docker.compose.service":"supervisor"},"State":"running","Status":"Up 3 minutes (healthy)","Image":"$app","Created":2,"Ports":[]},
-      {"Labels":{"com.docker.compose.service":"api"},"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":3,
+      {"Names":["/rakazo-postgres"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"postgres:16","Created":1,"Ports":[]},
+      {"Names":["/rakazo-supervisor"],"State":"running","Status":"Up 3 minutes (healthy)","Image":"$app","Created":2,"Ports":[]},
+      {"Names":["/rakazo-api"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":3,
        "Ports":[{"IP":"127.0.0.1","PrivatePort":3100,"PublicPort":3100,"Type":"tcp"}]},
-      {"Labels":{"com.docker.compose.service":"worker"},"State":"running","Status":"Up 2 minutes","Image":"$app","Created":4,"Ports":[]},
-      {"Labels":{"com.docker.compose.service":"web"},"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":4,
+      {"Names":["/rakazo-worker"],"State":"running","Status":"Up 2 minutes","Image":"$app","Created":4,"Ports":[]},
+      {"Names":["/rakazo-web"],"State":"running","Status":"Up 2 minutes (healthy)","Image":"$app","Created":4,
        "Ports":[{"IP":"127.0.0.1","PrivatePort":5173,"PublicPort":5173,"Type":"tcp"}]}
     ]
     EOF
@@ -66,7 +65,7 @@ runCommand "rakazo-check-test"
     export RAKAZO_CHECK_WEB_URL=http://127.0.0.1:18080
     export RAKAZO_CHECK_API_URL=http://127.0.0.1:18081
     export RAKAZO_CHECK_IMAGE_TAG=$tag
-    export RAKAZO_CHECK_COMPUTER_IMAGE_TAG=$tag
+    export RAKAZO_CHECK_POSTGRES_TAG=16
     export RAKAZO_CHECK_BACKUP_DIR=$PWD/backups
 
     # expect <case> <want-exit: 0|fail> <output-pattern> [<version-json> [<containers-json>]]
@@ -82,7 +81,7 @@ runCommand "rakazo-check-test"
     }
     # broken <jq filter>: the healthy stack with one thing changed.
     broken() { jq -c "$1" healthy.json; }
-    service() { echo "(.[] | select(.Labels[\"com.docker.compose.service\"] == \"$1\"))"; }
+    service() { echo "(.[] | select(.Names[0] == \"/rakazo-$1\"))"; }
 
     expect all-ok 0 '^ok +docker +Docker Engine 29\.0\.1 \(API 1\.51\)'
     for check in secrets stack health images backups; do
@@ -131,10 +130,8 @@ runCommand "rakazo-check-test"
 
     expect wrong-tag fail '^FAIL +images +web runs .*:edge' \
       "" "$(broken "$(service web).Image = \"ghcr.io/elie222/rakazo/app:edge\"")"
-    expect wrong-computer-tag fail '^FAIL +images +computer runs' \
-      "" "$(broken "$(service computer).Image = \"ghcr.io/elie222/rakazo/computer:sha-old\"")"
-    # The exited computer stub may be pruned; the install is still fine.
-    expect computer-pruned 0 '^ok +images' "" "$(broken "del($(service computer))")"
+    expect wrong-postgres-tag fail '^FAIL +images +postgres runs' \
+      "" "$(broken "$(service postgres).Image = \"postgres:17\"")"
 
     # Backups only warn: rakazo-check still passes.
     touch -d '3 days ago' backups/20260920T030000Z

@@ -43,7 +43,7 @@ testers.runNixOSTest {
           busybox = standin;
         };
       };
-      systemd.services.rakazo.wantedBy = lib.mkForce [ ];
+      systemd.targets.rakazo.wantedBy = lib.mkForce [ ];
       # The workstation runs without the NixOS firewall; don't let it mask
       # what the rakazo table does.
       networking.firewall.enable = false;

@@ -1,0 +1,353 @@
+# Boots the whole container stack on a VM with tiny stand-in images, so the
+# behaviour an operator sees — a target that comes up, secrets that are
+# generated once, volumes and networks that hold their shape, images only
+# ever loaded from the store — is tested without the multi-GB real images.
+# The VM has no registry access, so every start here also proves that
+# `pull = "never"` holds: nothing can come from a registry.
+{
+  lib,
+  pkgs,
+  testers,
+  dockerTools,
+  busybox,
+  rakazoModule,
+  imageLock ? builtins.fromJSON (builtins.readFile ../image-lock.json),
+}:
+let
+  # A docroot whose /health file answers 200, and an index for the web probe.
+  webroot = pkgs.runCommand "rakazo-standin-webroot" { } ''
+    mkdir -p $out/srv
+    echo ok > $out/srv/health
+    echo ok > $out/srv/index.html
+  '';
+
+  # Stands in for the real `node`, which the health checks call as
+  # `node -e "fetch('<url>')..."`: fish out the URL and fetch it with wget,
+  # whose non-zero exit on a non-200 matches the script's process.exit(1).
+  fakeNode = pkgs.writeShellScriptBin "node" ''
+    url=$(printf '%s\n' "$@" | sed -n "s/.*'\\(http[^']*\\)'.*/\\1/p" | head -n 1)
+    [ -n "$url" ] || { echo "node stand-in: no URL in the arguments" >&2; exit 1; }
+    exec ${busybox}/bin/wget -q -O /dev/null "$url"
+  '';
+
+  # The app services all start through `pnpm --filter <name> <verb>`, so the
+  # stand-in reads that instead of Rakazo's real code.
+  fakePnpm = pkgs.writeShellScriptBin "pnpm" ''
+    filter=""; verb=""; port=""; prev=""
+    for a in "$@"; do
+      case ''${prev:-} in
+        --filter) filter=$a; prev=""; continue ;;
+        --host) prev=""; continue ;;
+        --port) port=$a; prev=""; continue ;;
+      esac
+      case $a in
+        --filter | --host | --port) prev=$a; continue ;;
+        start | preview | exec) verb=$a ;;
+      esac
+    done
+    case ''${verb:-} in
+      exec)
+        # `pnpm --filter @rakazo/db exec prisma migrate deploy`: pretend the
+        # database schema is already there.
+        exit 0
+        ;;
+      start)
+        case $filter in
+          "@rakazo/sandbox-supervisor") exec ${busybox}/bin/httpd -f -p 7091 -h ${webroot}/srv ;;
+          "@rakazo/api")
+            # Like the real API: without a working database connection it
+            # exits, and the unit fails.
+            [ -n "''${DATABASE_URL:-}" ] || {
+              echo "api stand-in: DATABASE_URL is not set" >&2
+              exit 1
+            }
+            ${busybox}/bin/nslookup postgres >/dev/null 2>&1 || {
+              echo "api stand-in: cannot resolve postgres" >&2
+              exit 1
+            }
+            exec ${busybox}/bin/httpd -f -p 3100 -h ${webroot}/srv
+            ;;
+          "@rakazo/worker") exec ${busybox}/bin/sh -c "while :; do sleep 3600; done" ;;
+          *) echo "pnpm stand-in: unknown filter $filter" >&2; exit 1 ;;
+        esac
+        ;;
+      preview) exec ${busybox}/bin/httpd -f -p ''${port:-5173} -h ${webroot}/srv ;;
+      *) echo "pnpm stand-in: no verb in the arguments" >&2; exit 1 ;;
+    esac
+  '';
+
+  fakeBash = pkgs.writeShellScriptBin "bash" ''
+    case ''${1:-} in
+      -lc) exec ${busybox}/bin/sh -c "$2" ;;
+      *) echo "bash stand-in: only -lc is used" >&2; exit 1 ;;
+    esac
+  '';
+
+  fakePgIsready = pkgs.writeShellScriptBin "pg_isready" ''
+    # Pretend Postgres accepts connections; the real health check is in the
+    # manifest and this stand-in only has to answer it.
+    exit 0
+  '';
+
+  # Takes a few seconds to accept its first health check, so the api stand-in
+  # can prove it starts only after postgres is healthy.
+  slowPgIsready = pkgs.writeShellScriptBin "pg_isready" ''
+    stamp=/tmp/first-check
+    if [ ! -e "$stamp" ]; then
+      date +%s > "$stamp"
+      exit 1
+    fi
+    [ $(( $(date +%s) - $(cat "$stamp") )) -ge 8 ] || exit 1
+    exit 0
+  '';
+
+  # The backup runs pg_dump and pg_restore --list inside the postgres
+  # container; these answer like the real tools without a database.
+  fakePgDump = pkgs.writeShellScriptBin "pg_dump" "echo PGDMP-standin";
+  fakePgRestore = pkgs.writeShellScriptBin "pg_restore" "head -c 6 | grep -q PGDMP-";
+
+  # Never becomes healthy: its unit must fail within startTimeout.
+  brokenPgIsready = pkgs.writeShellScriptBin "pg_isready" "exit 1";
+
+  sleepCmd = [
+    "sh"
+    "-c"
+    "while :; do sleep 3600; done"
+  ];
+
+  # The stand-ins keep the real images' names and tags, so `docker load`
+  # yields exactly the image reference the containers ask for.
+  standin =
+    key: copyToRoot: cmd:
+    dockerTools.buildImage {
+      name = imageLock.images.${key}.name;
+      tag = imageLock.images.${key}.tag;
+      copyToRoot = copyToRoot;
+      # The minimal root has no /tmp; slowPgIsready needs a writable path to
+      # remember its first check.
+      extraCommands = "mkdir -m 1777 -p tmp";
+      config.Cmd = cmd;
+    };
+
+  commonRoot = [
+    busybox
+    fakeNode
+    fakePnpm
+    fakeBash
+    webroot
+  ];
+
+  # Docker refuses to start a container with `-u root` when the image has no
+  # /etc/passwd to resolve the name, so the stand-in carries one entry.
+  rootPasswd = pkgs.runCommand "standin-passwd" { } ''
+    mkdir -p $out/etc
+    printf 'root:x:0:0:root:/root:/bin/sh\n' > $out/etc/passwd
+  '';
+in
+testers.runNixOSTest {
+  name = "rakazo-stack";
+
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [ rakazoModule ];
+      services.rakazo = {
+        enable = true;
+        images = {
+          app = standin "app" (commonRoot ++ [ rootPasswd ]) sleepCmd;
+          computer = standin "computer" commonRoot sleepCmd;
+          postgres = standin "postgres" (commonRoot ++ [ slowPgIsready fakePgDump fakePgRestore ]) sleepCmd;
+          busybox = standin "busybox" [ busybox ] [
+            "sh"
+          ];
+        };
+      };
+      # Only the api and worker containers read extraSettings, so switching to
+      # this specialisation restarts exactly those two.
+      specialisation."app-setting" = {
+        inheritParentConfig = true;
+        configuration.services.rakazo.extraSettings.SANDBOX_IDLE_MS = "300000";
+      };
+      virtualisation.memorySize = 2048;
+    };
+
+  # A second VM whose postgres never becomes healthy: its unit must fail
+  # within startTimeout and the target must not report active.
+  nodes.sick =
+    { lib, ... }:
+    {
+      imports = [ rakazoModule ];
+      services.rakazo = {
+        enable = true;
+        startTimeout = 20;
+        images = {
+          app = standin "app" (commonRoot ++ [ rootPasswd ]) sleepCmd;
+          computer = standin "computer" commonRoot sleepCmd;
+          postgres = standin "postgres" (commonRoot ++ [ brokenPgIsready ]) sleepCmd;
+          busybox = standin "busybox" [ busybox ] [
+            "sh"
+          ];
+        };
+      };
+      virtualisation.memorySize = 2048;
+    };
+
+  testScript =
+    { nodes, ... }:
+    let
+      vmIp = nodes.machine.networking.primaryIPAddress;
+      computerRef = "${imageLock.images.computer.name}:${imageLock.images.computer.tag}";
+    in
+    ''
+      # Rebooting is part of the test (secrets must survive it), so the VM
+      # must be allowed to reboot.
+      machine.start(allow_reboot = True)
+      import json
+
+      machine.wait_for_unit("docker.service")
+
+      with subtest("rakazo.target becomes active, web answers on loopback only"):
+          machine.wait_for_unit("rakazo.target")
+          machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+          for name in ["rakazo-postgres", "rakazo-supervisor", "rakazo-api", "rakazo-worker", "rakazo-web"]:
+              machine.succeed(f"docker inspect -f {{{{.State.Running}}}} {name} | grep true")
+          machine.fail("curl -m 5 -f http://${vmIp}:5173/")
+          machine.fail("curl -m 5 -f http://${vmIp}:3100/health")
+
+      with subtest("api starts only after postgres is healthy, with no api restarts"):
+          # The postgres stand-in needs a few health-check rounds before it
+          # accepts connections; the api unit may not start (or restart)
+          # before then.
+          def first_healthy_at():
+              logs = machine.succeed(
+                  "docker inspect -f '{{json .State.Health.Log}}' rakazo-postgres"
+              )
+              entries = json.loads(logs)
+              ok = [e["End"] for e in entries if e["ExitCode"] == 0]
+              assert ok, f"no successful postgres health check yet: {logs}"
+              return min(ok)
+
+          healthy_at = first_healthy_at()
+          api_started = machine.succeed(
+              "systemctl show -p ExecMainStartTimestamp --value docker-rakazo-api"
+          ).strip()
+          assert api_started >= healthy_at, f"api started {api_started}, before postgres was healthy at {healthy_at}"
+          restarts = int(machine.succeed("systemctl show -p NRestarts --value docker-rakazo-api"))
+          assert restarts == 0, f"api restarted {restarts} times"
+
+      with subtest("secrets are generated once, derived env is root-only, no secret in the store"):
+          password = machine.succeed("sed -n 's/^POSTGRES_PASSWORD=//p' /var/lib/rakazo/secrets.env").strip()
+          assert password != "", "no POSTGRES_PASSWORD was generated"
+          machine.succeed("stat -c %a /run/rakazo/derived.env | grep -qx 600")
+          machine.fail(f"grep -rI {password} /nix/store")
+
+      with subtest("rakazo-backup writes a verified dump and appdata archive"):
+          machine.succeed("systemctl start rakazo-backup.service")
+          machine.succeed("ls -d /var/backups/rakazo/2* | wc -l | grep -qx 1")
+          machine.succeed("cd /var/backups/rakazo/2* && sha256sum -c SHA256SUMS && grep -q PGDMP-standin rakazo.dump && tar -tzf appdata.tgz >/dev/null")
+
+      with subtest("a reboot keeps the secrets"):
+          machine.reboot()
+          machine.wait_for_unit("rakazo.target")
+          assert machine.succeed("sed -n 's/^POSTGRES_PASSWORD=//p' /var/lib/rakazo/secrets.env").strip() == password, \
+              "the secrets changed across a reboot"
+          machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+
+      with subtest("volumes survive a stop/start and the networks are fixed"):
+          machine.succeed("docker exec rakazo-postgres sh -c 'echo db-marker > /var/lib/postgresql/data/marker'")
+          machine.succeed(
+              "docker run --rm -v rakazo_appdata:/data busybox:1 sh -c 'echo app-marker > /data/marker'"
+          )
+          machine.execute("systemctl stop rakazo.target")
+          machine.succeed("docker volume inspect rakazo_pgdata")
+          machine.succeed("docker volume inspect rakazo_appdata")
+          subnet = machine.succeed(
+              "docker network inspect rakazo_app -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}'"
+          ).strip()
+          assert subnet == "172.29.0.0/24", f"app network got subnet {subnet}"
+          internal = machine.succeed("docker network inspect rakazo_data -f '{{.Internal}}'").strip()
+          assert internal == "true", f"data network internal={internal}"
+          machine.execute("systemctl start rakazo.target")
+          machine.wait_until_succeeds(
+              "docker exec rakazo-postgres sh -c 'test \"$(cat /var/lib/postgresql/data/marker)\" = db-marker'"
+          )
+          machine.succeed(
+              "docker run --rm -v rakazo_appdata:/data busybox:1 sh -c 'test \"$(cat /data/marker)\" = app-marker'"
+          )
+
+      with subtest("a Compose-made rakazo_app with the right subnet is reused"):
+          machine.execute("systemctl stop rakazo.target")
+          # Stopping the target removes the containers asynchronously; the
+          # network can only be removed once its endpoints are gone.
+          machine.wait_until_succeeds("docker network rm rakazo_app")
+          machine.execute("docker network create --subnet 172.29.0.0/24 rakazo_app")
+          machine.succeed("docker network inspect rakazo_app -f '{{.Id}}' > /tmp/net-id-before")
+          machine.execute("systemctl start rakazo.target")
+          machine.wait_until_succeeds("docker inspect rakazo-postgres")
+          before = machine.succeed("cat /tmp/net-id-before").strip()
+          now = machine.succeed("docker network inspect rakazo_app -f '{{.Id}}'").strip()
+          assert now == before, "rakazo-networks recreated the network instead of reusing it"
+
+      with subtest("a network with the wrong subnet is refused with a message"):
+          machine.execute("systemctl stop rakazo.target")
+          machine.wait_until_succeeds("docker network rm rakazo_app")
+          machine.succeed("docker network create --subnet 172.29.9.0/24 rakazo_app")
+          # Wait until the network unit is fully stopped, so the start below
+          # actually runs it instead of merging into the deactivation.
+          machine.wait_until_succeeds(
+              "systemctl show -p ActiveState --value rakazo-networks.service | grep -qx inactive"
+          )
+          out = machine.fail("systemctl start rakazo-networks.service")
+          # The message goes to the journal, not to systemctl's output.
+          msg = machine.succeed("journalctl -u rakazo-networks.service -n 20 --no-pager")
+          assert "172.29.9.0/24" in msg and "172.29.0.0/24" in msg, msg
+          machine.execute("docker network rm rakazo_app")
+
+      with subtest("after a prune the computer image is back and the stack restarts from the store"):
+          # The stack is stopped, so every image is unused: a prune with --all
+          # deletes them all, including the computer image. The loader unit is
+          # wanted by the prune, so it runs again right after.
+          machine.succeed("systemctl start docker-prune.service")
+          # The loader unit runs after the prune; give it a moment.
+          machine.wait_until_succeeds("docker image inspect ${computerRef}")
+          # Starting the stack loads every image from the store alone; the VM
+          # has no registry access, so this also proves pull = "never" holds.
+          machine.execute("systemctl start rakazo.target")
+          machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+
+      with subtest("an api/worker-only setting restarts api and worker, not postgres"):
+          before = {
+              name: machine.succeed(
+                  f"systemctl show -p ExecMainStartTimestamp --value docker-{name}"
+                ).strip()
+              for name in ["rakazo-postgres", "rakazo-api", "rakazo-worker"]
+          }
+          machine.succeed(
+              "/run/current-system/specialisation/app-setting/bin/switch-to-configuration switch"
+          )
+          machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+          after = {
+              name: machine.succeed(
+                  f"systemctl show -p ExecMainStartTimestamp --value docker-{name}"
+                ).strip()
+              for name in ["rakazo-postgres", "rakazo-api", "rakazo-worker"]
+          }
+          assert after["rakazo-postgres"] == before["rakazo-postgres"], \
+              "postgres restarted for an app-only setting"
+          assert after["rakazo-api"] != before["rakazo-api"], "api did not restart"
+          assert after["rakazo-worker"] != before["rakazo-worker"], "worker did not restart"
+
+      # The second VM: postgres never becomes healthy, so its unit must fail
+      # within startTimeout (set to 20s on that node) and rakazo.target must
+      # not report active.
+      sick.start()
+      sick.wait_for_unit("docker.service")
+      with subtest("a container whose health check never passes fails within startTimeout"):
+          sick.wait_until_succeeds(
+              "[ $(systemctl show -p NRestarts --value docker-rakazo-postgres) -ge 1 ]"
+          )
+          sick.fail("systemctl is-active rakazo.target")
+          journal = sick.succeed("journalctl -u docker-rakazo-postgres -n 20 --no-pager")
+          assert "did not become healthy within 20s" in journal, journal
+    '';
+}

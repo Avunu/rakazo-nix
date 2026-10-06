@@ -31,6 +31,7 @@ let
             dockerCompat = true;
             dockerSocket.enable = true;
           };
+          virtualisation.oci-containers.backend = "podman";
         }
         extra
       ];
@@ -73,7 +74,8 @@ let
       backup.enable = false;
     };
   };
-  # A local checkout has no rev, so the tag can't be derived from it.
+  # A local checkout has no rev; the lock pins the images, so evaluation
+  # doesn't need one.
   noRev = evalHost {
     services.rakazo = {
       enable = true;
@@ -92,12 +94,17 @@ let
       computer.network.pool = "172.30.0.0/25";
     };
   };
-  edgeTag = evalHost {
+  # Options that no longer mean anything fail with what replaced them.
+  removedOption = name: evalHost {
     services.rakazo = {
       enable = true;
-      imageTag = "edge";
+      ${name} = "stale";
     };
   };
+  staleComposeFile = removedOption "composeFile";
+  staleImageTag = removedOption "imageTag";
+  staleComputerImageTag = removedOption "computerImageTag";
+
   # The lock and the upstream pin must agree: here upstream is moved while
   # the lock still records the old commit.
   otherCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -116,19 +123,24 @@ let
   };
 
   daemon = enabled.virtualisation.docker.daemon.settings;
-  unit = config: config.systemd.services.rakazo;
-  # The settings env file the unit's prepare script concatenates.
-  settingsOf =
-    config:
+  containersOf = config: config.virtualisation.oci-containers.containers;
+  container = config: name: (containersOf config)."rakazo-${name}";
+  names = [
+    "postgres"
+    "supervisor"
+    "api"
+    "worker"
+    "web"
+  ];
+  imageRefOf =
+    key:
     let
-      prepare = lib.head (lib.splitString "/bin/" (unit config).serviceConfig.ExecStartPre);
-      script = builtins.readFile "${prepare}/bin/rakazo-prepare";
-      file = lib.head (builtins.match ".*cat (/nix/store/[^ \n]*-rakazo-settings.env).*" script);
+      l = imageLock.images.${key};
     in
-    builtins.readFile file;
-  enabledSettings = settingsOf enabled;
-  configuredSettings = settingsOf configured;
-  has = settings: line: lib.elem line (lib.splitString "\n" settings);
+    "${l.name}:${l.tag}";
+  unit = config: name: config.systemd.services."docker-rakazo-${name}";
+  envOf = config: name: (container config name).environment;
+  has = env: name: value: env ? ${name} && env.${name} == value;
 
   expect = name: ok: if ok then name else throw "rakazo eval check failed: ${name}";
 
@@ -145,6 +157,7 @@ let
       && !enabled.virtualisation.podman.dockerCompat
       && !enabled.virtualisation.podman.dockerSocket.enable
     ))
+    (expect "the containers run on the Docker backend" (enabled.virtualisation.oci-containers.backend == "docker"))
     (expect "daemon matches upstream docker-daemon.json" (
       daemon.live-restore
       && daemon.log-driver == "local"
@@ -157,50 +170,182 @@ let
       && !daemon.userland-proxy
     ))
     (expect "dockerUsers join the docker group" (lib.elem "alice" enabled.users.groups.docker.members))
-    (expect "imageTag defaults to sha- plus the locked rakazo rev" (
-      enabled.services.rakazo.imageTag == "sha-${upstreamRev}"
-      && enabled.services.rakazo.computerImageTag == "sha-${upstreamRev}"
-      && has enabledSettings "RAKAZO_IMAGE_TAG=sha-${upstreamRev}"
-      && has enabledSettings "RAKAZO_COMPUTER_IMAGE_TAG=sha-${upstreamRev}"
+    (expect "every container is named rakazo-<service> and pins its image" (
+      lib.all (
+        service:
+        let
+          c = container enabled service;
+          key = if service == "postgres" then "postgres" else "app";
+        in
+        c.pull == "never"
+        && c.image == imageRefOf key
+        && c.imageFile == enabled.services.rakazo.images.${key}
+        && c.autoStart
+      ) names
     ))
-    (expect "an upstream without rev asks for an explicit imageTag" (
-      !(builtins.tryEval noRev.services.rakazo.imageTag).success
+    (expect "rakazo.target pulls in every container" (
+      enabled.systemd.targets.rakazo.wantedBy == [ "multi-user.target" ]
+      && lib.all (
+        service:
+        lib.elem "rakazo.target" enabled.systemd.services."docker-rakazo-${service}".wantedBy
+        && lib.elem "rakazo.target" enabled.systemd.services."docker-rakazo-${service}".partOf
+      ) names
+      && lib.all (
+        s: lib.elem "${s}.service" enabled.systemd.targets.rakazo.wants
+      ) [
+        "rakazo-networks"
+        "rakazo-env"
+        "rakazo-computer-image"
+      ]
     ))
-    (expect "the edge tag is refused" (lib.any (lib.hasInfix "edge") (failedAssertions edgeTag)))
-    (expect "default settings: loopback origin, lowered computer memory, signups on" (
-      has enabledSettings "RAKAZO_WEB_PORT=5173"
-      && has enabledSettings "BETTER_AUTH_URL=http://127.0.0.1:5173"
-      && has enabledSettings "RAKAZO_COMPUTER_MEMORY=1536m"
-      && has enabledSettings "RAKAZO_COMPUTER_CPUS=2"
-      && has enabledSettings "RAKAZO_COMPUTER_PIDS_LIMIT=2048"
-      && has enabledSettings "SIGNUPS_ENABLED=true"
-      && !(lib.hasInfix "RAKAZO_LOCAL_MODELS" enabledSettings)
+    (expect "the API environment carries the settings" (
+      let
+        env = envOf enabled "api";
+      in
+      has env "RAKAZO_WEB_PORT" "5173"
+      && has env "BETTER_AUTH_URL" "http://127.0.0.1:5173"
+      && has env "SIGNUPS_ENABLED" "true"
+      && has env "RAKAZO_COMPUTER_MEMORY" "1536m"
+      && !(env ? RAKAZO_LOCAL_MODELS)
+
     ))
-    (expect "options reach the settings file" (
-      has configuredSettings "RAKAZO_COMPUTER_MEMORY=none"
-      && has configuredSettings "RAKAZO_LOCAL_MODELS=qwen3:4b,qwen3-vl"
-      && has configuredSettings "RAKAZO_LOCAL_MODELS_URL=http://192.168.1.10:11434/v1"
-      && has configuredSettings "RAKAZO_LOCAL_VISION_MODELS=qwen3-vl"
-      && has configuredSettings "SIGNUPS_ENABLED=false"
-      && has configuredSettings "SIGNUP_ALLOWLIST=@example.com"
+    (expect "options reach the API environment" (
+      let
+        env = envOf configured "api";
+      in
+      has env "RAKAZO_COMPUTER_MEMORY" "none"
+      && has env "RAKAZO_LOCAL_MODELS" "qwen3:4b,qwen3-vl"
+      && has env "RAKAZO_LOCAL_MODELS_URL" "http://192.168.1.10:11434/v1"
+      && has env "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
+      && has env "SIGNUPS_ENABLED" "false"
+      && has env "SIGNUP_ALLOWLIST" "@example.com"
     ))
-    (expect "the OpenRouter key is read at start, never written to the store" (
-      !(lib.hasInfix "OPENROUTER" configuredSettings)
-      && lib.hasInfix "/var/lib/rakazo/openrouter-key" (
-        builtins.readFile "${lib.head (lib.splitString "/bin/" (unit configured).serviceConfig.ExecStartPre)}/bin/rakazo-prepare"
+    (expect "the worker never sees the auth or screen-proxy secrets" (
+      has (envOf enabled "worker") "BETTER_AUTH_SECRET" ""
+      && has (envOf enabled "worker") "SCREEN_PROXY_SECRET" ""
+    ))
+    (expect "the supervisor asks for the locked computer image and limits" (
+      has (envOf enabled "supervisor") "RAKAZO_COMPUTER_IMAGE" (imageRefOf "computer")
+      && has (envOf enabled "supervisor") "RAKAZO_COMPUTER_MEMORY" "1536m"
+      && has (envOf enabled "supervisor") "DOCKER_SOCKET" "/var/run/docker.sock"
+    ))
+    (expect "secrets reach containers only as environment files" (
+      let
+        s = toString enabled.services.rakazo.stateDir;
+      in
+      lib.elem "${s}/secrets.env" ((container enabled "postgres").environmentFiles)
+      && lib.elem "/run/rakazo/derived.env" ((container enabled "api").environmentFiles)
+      && lib.elem "/run/rakazo/derived.env" ((container enabled "worker").environmentFiles)
+      && !lib.elem "/run/rakazo/derived.env" ((container enabled "postgres").environmentFiles)
+    ))
+    (expect "ports stay loopback-only" (
+      lib.elem "127.0.0.1:3100:3100" (container enabled "api").ports
+      && lib.elem "127.0.0.1:5173:5173" (container enabled "web").ports
+      && (container enabled "postgres").ports == [ ]
+    ))
+    (expect "the web and API ports follow the options" (
+      lib.elem "127.0.0.1:4321:3100" ((container (evalHost {
+        services.rakazo = {
+          enable = true;
+          apiPort = 4321;
+        };
+      }) "api").ports)
+    ))
+    (expect "rakazo-env validates or generates the secrets, then derives the runtime env" (
+      let
+        script = builtins.readFile enabled.systemd.services.rakazo-env.serviceConfig.ExecStart;
+        configuredScript = builtins.readFile configured.systemd.services.rakazo-env.serviceConfig.ExecStart;
+      in
+      lib.hasInfix "rakazo-secrets generate" script
+      && lib.hasInfix "rakazo-secrets" configuredScript
+      && lib.hasInfix "/run/rakazo/derived.env" script
+      && lib.hasInfix "chmod 600" script
+      && lib.hasInfix "openrouter-key" configuredScript
+      && !lib.hasInfix "OPENROUTER" script
+      && enabled.systemd.services.rakazo-env.serviceConfig.RuntimeDirectory == "rakazo"
+    ))
+    (expect "rakazo-networks pins both fixed subnets and marks data internal" (
+      let
+        script = builtins.readFile enabled.systemd.services.rakazo-networks.serviceConfig.ExecStart;
+      in
+      lib.hasInfix "172.29.0.0/24" script
+      && lib.hasInfix "172.29.1.0/24" script
+      && lib.hasInfix "--internal" script
+      && lib.hasInfix "exists as" script
+    ))
+    (expect "the computer image is loaded before the supervisor and after every prune" (
+      lib.elem "docker-prune.service" enabled.systemd.services.rakazo-computer-image.wantedBy
+      && lib.elem "docker-rakazo-supervisor.service" enabled.systemd.services.rakazo-computer-image.before
+      && lib.elem "rakazo-computer-image.service" (
+        enabled.systemd.services."docker-rakazo-supervisor".after
+      )
+      && lib.hasInfix "rakazo-computer-image" (
+        enabled.systemd.services.rakazo-computer-image.serviceConfig.ExecStart
       )
     ))
-    (expect "the unit reloads on change instead of restarting" (
-      (unit enabled).reloadIfChanged
-      && lib.elem "docker.service" (unit enabled).requires
-      && lib.elem "multi-user.target" (unit enabled).wantedBy
-      && !(lib.hasInfix " -v" (unit enabled).serviceConfig.ExecStop)
+    (expect "the appdata chown runs before the supervisor with the locked busybox" (
+      let
+        pre = builtins.readFile enabled.systemd.services."docker-rakazo-supervisor".preStart;
+      in
+      lib.hasInfix "chown -R 1000:1000 /data" pre
+      && lib.hasInfix "--pull never" pre
+      && lib.hasInfix "rakazo_appdata" pre
     ))
-    (expect "backups: a daily timer by default, none when disabled" (
-      enabled.systemd.timers ? rakazo-backup
-      && enabled.systemd.timers.rakazo-backup.timerConfig.OnCalendar == "daily"
-      && !(configured.systemd.timers ? rakazo-backup)
-      && !(configured.systemd.services ? rakazo-backup)
+    (expect "units that must be healthy wait inside their start job; web waits for the UI; worker starts at once" (
+      lib.all (
+        s:
+        let
+          sc = enabled.systemd.services."docker-rakazo-${s}".serviceConfig;
+        in
+        if s == "worker" then
+          !(sc ? ExecStartPost)
+        else if s == "web" then
+          lib.hasInfix "127.0.0.1:5173/" (builtins.readFile sc.ExecStartPost)
+        else
+          lib.hasInfix "rakazo-wait-healthy rakazo-${s}" sc.ExecStartPost
+      ) names
+      && lib.all (
+        s:
+        enabled.systemd.services."docker-rakazo-${s}".serviceConfig.TimeoutStartSec
+        == "330s"
+      ) [
+        "postgres"
+        "supervisor"
+        "api"
+        "web"
+      ]
+    ))
+    (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
+      enabled.virtualisation.docker.autoPrune.enable
+      && enabled.virtualisation.docker.autoPrune.dates == "weekly"
+      && enabled.virtualisation.docker.autoPrune.flags == [ "--all" ]
+      && !enabled.virtualisation.docker.autoPrune.allVolumes.enable
+      && !(lib.elem "--volumes" enabled.virtualisation.docker.autoPrune.flags)
+    ))
+    (expect "the old Compose unit is gone" (
+      !(enabled.systemd.services ? rakazo)
+      && !(enabled.systemd.services ? rakazo-prepare)
+      && !(builtins.tryEval (enabled.services.rakazo.composeFile or "missing")).success
+    ))
+    (expect "removed options fail naming their replacement" (
+      let
+        mentions = config: fragment: lib.any (m: lib.hasInfix fragment m) (failedAssertions config);
+      in
+      mentions staleComposeFile "no longer has any effect"
+      && mentions staleComposeFile "composeFile"
+      && mentions staleImageTag "services.rakazo.images"
+      && mentions staleImageTag "image-lock"
+      && mentions staleComputerImageTag "computerImageTag"
+    ))
+    (expect "a lock/upstream commit mismatch fails naming both commits" (
+      lib.any (
+        m: lib.hasInfix "commit ${imageLock.rev} but" m && lib.hasInfix "upstream is at ${otherCommit}" m
+      ) (failedAssertions revMismatch)
+    ))
+    (expect "image options are plain packages that can be swapped" (
+      swapped.services.rakazo.images.app.name == "fake-app-image"
+      && (container swapped "api").imageFile == swapped.services.rakazo.images.app
+      && evaluates swapped != ""
     ))
     (expect "bot networks come from the pool and the firewall confines them" (
       daemon.default-address-pools == [
@@ -211,36 +356,19 @@ let
       ]
       && enabled.systemd.services ? rakazo-computer-firewall
       && lib.elem "docker.service" enabled.systemd.services.rakazo-computer-firewall.before
-      && lib.hasInfix "rakazo-networks.yml" (unit enabled).serviceConfig.ExecStop
     ))
-    (expect "isolation off leaves Docker's pools, the firewall and the stack networks alone" (
+    (expect "isolation off leaves Docker's pools and the firewall alone" (
       !(notIsolated.virtualisation.docker.daemon.settings ? default-address-pools)
       && !(notIsolated.systemd.services ? rakazo-computer-firewall)
-      && !(lib.hasInfix "rakazo-networks.yml" (unit notIsolated).serviceConfig.ExecStop)
     ))
     (expect "a pool smaller than /24 is refused" (
       lib.any (lib.hasInfix "computer.network.pool") (failedAssertions badPool)
     ))
-    (expect "images are never auto-pruned" (!enabled.virtualisation.docker.autoPrune.enable))
-    (expect "image options default to the lock's digest, tag and hash" (
-      lib.all (
-        k:
-        let
-          d = enabled.services.rakazo.images.${k};
-          l = imageLock.images.${k};
-        in
-        d.imageName == l.name && d.imageDigest == l.digest && d.imageTag == l.tag && d.outputHash == l.hash
-      ) (lib.attrNames imageLock.images)
-      && lib.elem enabled.services.rakazo.images.app enabled.system.extraDependencies
-    ))
-    (expect "a lock/upstream commit mismatch fails naming both commits" (
-      lib.any (
-        m: lib.hasInfix "commit ${imageLock.rev} but" m && lib.hasInfix "upstream is at ${otherCommit}" m
-      ) (failedAssertions revMismatch)
-    ))
-    (expect "image options are plain packages that can be swapped" (
-      swapped.services.rakazo.images.app.name == "fake-app-image"
-      && evaluates swapped != ""
+    (expect "backups: a daily timer by default, none when disabled" (
+      enabled.systemd.timers ? rakazo-backup
+      && enabled.systemd.timers.rakazo-backup.timerConfig.OnCalendar == "daily"
+      && !(configured.systemd.timers ? rakazo-backup)
+      && !(configured.systemd.services ? rakazo-backup)
     ))
     (expect "Podman socket turned back on fails with a message naming services.rakazo" (
       lib.any (lib.hasInfix "services.rakazo") (failedAssertions podmanSocketBack)

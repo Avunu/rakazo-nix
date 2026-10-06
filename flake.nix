@@ -57,6 +57,9 @@
         computer-isolation = pkgs.callPackage ./tests/computer-isolation.nix {
           rakazoModule = self.nixosModules.rakazo;
         };
+        stack = pkgs.callPackage ./tests/stack.nix {
+          rakazoModule = self.nixosModules.rakazo;
+        };
         eval = pkgs.callPackage ./tests/eval.nix {
           inherit nixpkgs system;
           upstreamRev = rakazo.rev;

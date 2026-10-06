@@ -59,7 +59,7 @@ testers.runNixOSTest {
           busybox = standin;
         };
       };
-      systemd.services.rakazo.wantedBy = lib.mkForce [ ];
+      systemd.targets.rakazo.wantedBy = lib.mkForce [ ];
       systemd.services.fake-beeper = {
         wantedBy = [ "multi-user.target" ];
         serviceConfig.ExecStart = "${python3.interpreter} ${fakeBeeper}";
