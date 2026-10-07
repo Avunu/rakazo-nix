@@ -97,6 +97,7 @@ in
       SANDBOX_COMMAND_TIMEOUT_MS = "300000";
       SANDBOX_SUPERVISOR_TOKEN = null; # from the secrets file
       SANDBOX_SCREEN_NETWORK = "isolated";
+      SANDBOX_COMPUTER_EGRESS = "open";
       LOG_LEVEL = "info";
       LOG_FORMAT = "";
       AXIOM_TOKEN = "";
