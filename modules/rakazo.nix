@@ -733,6 +733,14 @@ in
             ++ lib.optionals entry.env_file [ derivedEnvFile ];
           volumes = entry.volumes;
           ports = entry.ports;
+          # The supervisor finds the web container by these Compose labels and
+          # joins it to each bot's isolated network so it can proxy the screen.
+          # Without them the bot screen stays black. "rakazo" matches the
+          # rakazo_<name> network prefix Compose would have used.
+          labels = {
+            "com.docker.compose.project" = "rakazo";
+            "com.docker.compose.service" = service;
+          };
           dependsOn = map (s: "rakazo-${s}") (
             lib.filter (s: lib.elem s (lib.attrNames services)) (lib.attrNames entry.dependsOn)
           );
