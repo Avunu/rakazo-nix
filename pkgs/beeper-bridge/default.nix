@@ -37,6 +37,7 @@ python3Packages.buildPythonApplication {
 
   dependencies = [
     beeper-desktop-api
+    python3Packages.anyio
     python3Packages.httpx
     python3Packages.mcp
     python3Packages.uvicorn

@@ -165,3 +165,43 @@ def test_a_read_token_is_accepted() -> None:
 def test_other_tokens_are_refused(reply: dict) -> None:
     with pytest.raises(TokenError):
         check_token_is_read_only(BASE, "t", introspect(reply))
+
+
+def health_app(health) -> TestClient:
+    sdk = BeeperDesktop(access_token="t", base_url=BASE, http_client=introspect({}), max_retries=0)
+    return TestClient(build_app(sdk, KEY, health=health))
+
+
+def get_health(client: TestClient, key: str | None = KEY) -> httpx.Response:
+    return client.get("/health", headers={"authorization": f"Bearer {key}"} if key else {})
+
+
+def test_health_needs_the_key() -> None:
+    with health_app(lambda: "read") as c:
+        assert get_health(c, key=None).status_code == 401
+        assert get_health(c, key="wrong").status_code == 401
+
+
+def test_health_reports_a_working_read_token() -> None:
+    with health_app(lambda: check_token_is_read_only(BASE, "t", introspect({"active": True, "scope": "read"}))) as c:
+        response = get_health(c)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "scope": "read"}
+
+
+def test_health_reports_a_revoked_token() -> None:
+    with health_app(lambda: check_token_is_read_only(BASE, "t", introspect({"active": False}))) as c:
+        response = get_health(c)
+    assert response.status_code == 503
+    assert "not active" in response.json()["error"]
+
+
+def test_health_reports_beeper_down() -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(down))
+    with health_app(lambda: check_token_is_read_only(BASE, "t", client)) as c:
+        response = get_health(c)
+    assert response.status_code == 503
+    assert "is Beeper running" in response.json()["error"]

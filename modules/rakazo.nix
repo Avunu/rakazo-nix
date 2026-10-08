@@ -262,6 +262,11 @@ let
     };
     secretsFile = secretsPath;
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
+    beeperBridgeUrl = if cfg.beeperBridge.enable then "http://127.0.0.1:${toString cfg.beeperBridge.port}" else "";
+    beeperBridgeKeyFile = cfg.beeperBridge.keyFile;
+    beeperTokenFile = cfg.beeperBridge.tokenFile;
+    beeperUrl = cfg.beeperBridge.beeperUrl;
+    beeperDesktopService = cfg.beeperBridge.desktop.enable;
   };
 
   # `rakazo ps`, `logs <service>` and `exec <service> …` map service names to
@@ -698,6 +703,22 @@ in
           integration as the token.
         '';
       };
+      desktop = {
+        enable = lib.mkEnableOption ''
+          running Beeper Desktop as a user service in `user`'s graphical
+          session, restarted if it stops, so the bridge always has something
+          to read from. Started by hand from a launcher, Beeper dies with the
+          desktop shell when a rebuild restarts it, and nothing brings it back.
+          To quit it for real, `systemctl --user stop beeper-desktop`
+        '';
+        user = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "alice";
+          description = "The user whose graphical session runs Beeper Desktop. Required with `desktop.enable`.";
+        };
+        package = lib.mkPackageOption pkgs "beeper" { };
+      };
     };
   };
 
@@ -1019,6 +1040,37 @@ in
       };
     };
 
+    # Tied to the graphical session like the desktop shell: it starts with the
+    # session, stops at logout, and comes back if it exits for any reason.
+    # The start limit stops a crash loop (or a second copy started from a
+    # launcher, which exits at once) from respawning forever.
+    systemd.user.services.beeper-desktop = lib.mkIf (cfg.beeperBridge.enable && cfg.beeperBridge.desktop.enable) {
+      description = "Beeper Desktop, kept running for the Rakazo Beeper bridge";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      unitConfig = {
+        ConditionUser = cfg.beeperBridge.desktop.user;
+        StartLimitIntervalSec = 120;
+        StartLimitBurst = 5;
+      };
+      # NixOS gives units a bare PATH (coreutils and friends); Beeper needs the
+      # session's tools to open links and files (xdg-open and the browser).
+      environment.PATH = lib.mkForce (
+        lib.concatStringsSep ":" [
+          "/run/wrappers/bin"
+          "/etc/profiles/per-user/${toString cfg.beeperBridge.desktop.user}/bin"
+          "/run/current-system/sw/bin"
+        ]
+      );
+      serviceConfig = {
+        # The same flag its desktop entry starts it with.
+        ExecStart = "${lib.getExe cfg.beeperBridge.desktop.package} --no-sandbox";
+        Restart = "always";
+        RestartSec = 5;
+      };
+    };
+
     users.groups.docker.members = cfg.dockerUsers;
 
     environment.systemPackages = [
@@ -1051,6 +1103,14 @@ in
     };
 
     assertions = [
+      {
+        assertion = !cfg.beeperBridge.desktop.enable || cfg.beeperBridge.desktop.user != null;
+        message = ''
+          services.rakazo.beeperBridge.desktop.enable needs
+          services.rakazo.beeperBridge.desktop.user: the user whose graphical
+          session runs Beeper Desktop.
+        '';
+      }
       # The Compose translation and the pinned images must come from the same
       # commit, so the lock and the upstream pin are checked against each other.
       {

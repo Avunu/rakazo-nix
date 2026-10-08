@@ -89,6 +89,8 @@ It runs these in order and stops at the first failure:
    re-pushed tag can't pass. On a mismatch it names the container and suggests
    `systemctl restart rakazo.target`.
 6. **backups**: the newest backup is less than two days old. This one only warns.
+7. **beeper** (only with `beeperBridge.enable`): the bridge service is running and Beeper Desktop
+   answers. With sudo, the bridge's `/health` also proves the token is active and read-only.
 
 Each failure prints a `next:` line saying what to try.
 
@@ -125,6 +127,7 @@ All under `services.rakazo`:
 | `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
 | `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
 | `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
+| `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
 | `openrouterKeyFile` | `null` | A file holding an OpenRouter key. It becomes every bot's default model. The file is read at start and never copied into the Nix store. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
 | `signups.enable` | `true` | Whether new users may sign up. |
@@ -221,6 +224,24 @@ Setup (Beeper Desktop must be running on this machine, with Remote Access **off*
    `https://<machine>.<tailnet>.ts.net:8443/mcp`. For the token, paste the bridge key from
    `sudo cat /var/lib/rakazo/beeper-bridge.key`. That key only opens the bridge. It's not your
    Beeper token.
+
+The bridge is only as available as Beeper Desktop. Started from a launcher, Beeper dies when a
+rebuild restarts the desktop shell, and nothing brings it back. To keep it running, let the module
+run it as a user service in your graphical session, restarted whenever it stops:
+
+```nix
+services.rakazo.beeperBridge.desktop = {
+  enable = true;
+  user = "alice";
+};
+```
+
+Quit any Beeper you started by hand before the first rebuild with this on; a second copy exits at
+once. To quit Beeper for real, `systemctl --user stop beeper-desktop`.
+
+`rakazo-check` checks the path too. Run with sudo, it asks the bridge's `/health`, which confirms
+Beeper Desktop answers and the token is still active and read-only, without reading any chats.
+Without sudo it only checks that Beeper Desktop and the bridge answer.
 
 `systemctl status beeper-bridge` shows whether it's running. It keeps retrying while Beeper Desktop
 is closed. To cut bots off, `sudo systemctl stop beeper-bridge`, or revoke the "Rakazo read-only

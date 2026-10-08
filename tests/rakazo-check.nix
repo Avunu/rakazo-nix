@@ -180,6 +180,35 @@ runCommand "rakazo-check-test"
     RAKAZO_CHECK_BACKUP_DIR= expect backups-off 0 '^ok +images'
     grep -q backups <<<"$output" && failed "backups-off: still checked backups"
 
+    # Beeper: with the bridge key, the bridge's /health speaks for the whole path.
+    echo test-bridge-key >bridge.key
+    export RAKAZO_CHECK_BRIDGE_KEY_FILE=$PWD/bridge.key
+    export RAKAZO_CHECK_BEEPER_URL=http://127.0.0.1:18099
+    serve tcp:18083 '{"/health": {"ok": true, "scope": "read"}}'
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18083 \
+      expect beeper-ok 0 '^ok +beeper +the bridge reaches Beeper Desktop with a read-only token'
+    serve tcp:18084 '{"/health": {"__status": 503, "body": {"ok": false, "error": "Beeper Desktop'"'"'s API did not answer; is Beeper running?"}}}'
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18084 \
+      expect beeper-closed fail '^FAIL +beeper +the bridge is up but Beeper Desktop is not answering'
+    grep -Eq 'next: .*Beeper Desktop' <<<"$output" || failed "beeper-closed: no next step"
+    serve tcp:18085 '{"/health": {"__status": 503, "body": {"ok": false, "error": "Beeper says this token is not active (revoked or expired)."}}}'
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18085 \
+      expect beeper-revoked fail '^FAIL +beeper +Beeper refused the bridge token: .*not active'
+    grep -Eq 'next: .*beeper-bridge-login' <<<"$output" || failed "beeper-revoked: no login hint"
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18099 \
+      expect bridge-down fail '^FAIL +beeper +the bridge at .* does not answer'
+
+    # Without the key (not root): both ends must answer.
+    export RAKAZO_CHECK_BRIDGE_KEY_FILE=$PWD/no-such.key
+    serve tcp:18086 '{"/oauth/introspect": {"active": false}}'
+    serve tcp:18087 '{"/health": {"__status": 401, "body": {"error": "missing or wrong bridge key"}}}'
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18087 RAKAZO_CHECK_BEEPER_URL=http://127.0.0.1:18086 \
+      expect beeper-no-root 0 '^ok +beeper +Beeper Desktop and the bridge answer \(run with sudo'
+    RAKAZO_CHECK_BRIDGE_URL=http://127.0.0.1:18087 \
+      expect beeper-no-root-closed fail '^FAIL +beeper +Beeper Desktop is not answering at http://127.0.0.1:18099'
+    RAKAZO_CHECK_BRIDGE_URL= expect beeper-off 0 '^ok +images'
+    grep -q beeper <<<"$output" && failed "beeper-off: still checked Beeper"
+
     kill "''${servers[@]}"
     touch $out
   ''

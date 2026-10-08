@@ -14,6 +14,14 @@
   # run, and the layers of each locked image. Null skips the image check.
   expectedImages ? null,
   backupDir ? "/var/backups/rakazo",
+  # The Beeper bridge on loopback; empty means it's off and the check is skipped.
+  beeperBridgeUrl ? "",
+  beeperBridgeKeyFile ? "/var/lib/rakazo/beeper-bridge.key",
+  beeperTokenFile ? "/var/lib/rakazo/beeper-token",
+  beeperUrl ? "http://127.0.0.1:23373",
+  # Whether the module runs Beeper Desktop as a user service, which changes
+  # the advice for starting it.
+  beeperDesktopService ? false,
 }:
 writeShellApplication {
   name = "rakazo-check";
@@ -32,6 +40,16 @@ writeShellApplication {
     expected=''${RAKAZO_CHECK_EXPECTED_IMAGES-${if expectedImages == null then "" else expectedImages}}
     # Empty means backups are off and the check is skipped.
     backup_dir=''${RAKAZO_CHECK_BACKUP_DIR-${backupDir}}
+    bridge_url=''${RAKAZO_CHECK_BRIDGE_URL-${beeperBridgeUrl}}
+    bridge_key=''${RAKAZO_CHECK_BRIDGE_KEY_FILE:-${beeperBridgeKeyFile}}
+    beeper_token=${beeperTokenFile}
+    beeper_url=''${RAKAZO_CHECK_BEEPER_URL:-${beeperUrl}}
+    start_beeper=${
+      if beeperDesktopService then
+        "'run \"systemctl --user restart beeper-desktop\" as yourself, and read \"journalctl --user -u beeper-desktop\" if it keeps stopping'"
+      else
+        "'open Beeper Desktop, and set services.rakazo.beeperBridge.desktop.enable so a rebuild cannot leave it closed'"
+    }
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
 
     # The long-running services; each container is named rakazo-<service>.
@@ -229,11 +247,55 @@ writeShellApplication {
       ok backups "newest backup is $(( age / 3600 )) hours old"
     }
 
+    # Bots read Beeper through bridge -> Beeper Desktop. With the bridge key
+    # (root), the bridge's /health proves that whole path and that the token is
+    # still active and read-only, without reading any chats. Without it, check
+    # that both ends answer.
+    check_beeper() {
+      local code body
+      [ -n "$bridge_url" ] || return 0
+      if [ -d /run/systemd/system ] && ! systemctl is-active --quiet beeper-bridge.service; then
+        fail beeper "the beeper-bridge service is not running" \
+          "if you never logged in, 'sudo beeper-bridge-login $beeper_token', then 'sudo systemctl start beeper-bridge'; otherwise read 'journalctl -u beeper-bridge'"
+      fi
+      if [ -r "$bridge_key" ]; then
+        body=$(curl -sS --max-time 15 -w '\n%{http_code}' \
+          -H "authorization: Bearer $(cat "$bridge_key")" "$bridge_url/health" 2>/dev/null) ||
+          fail beeper "the bridge at $bridge_url does not answer" "read 'journalctl -u beeper-bridge'"
+        code=''${body##*$'\n'}
+        body=''${body%$'\n'*}
+        case $code in
+          200) ok beeper "the bridge reaches Beeper Desktop with a read-only token" ;;
+          503)
+            if jq -e '.error | test("did not answer")' <<<"$body" >/dev/null 2>&1; then
+              fail beeper "the bridge is up but Beeper Desktop is not answering at $beeper_url" "$start_beeper"
+            fi
+            fail beeper "Beeper refused the bridge token: $(jq -r .error <<<"$body" 2>/dev/null)" \
+              "get a new read-only token with 'sudo beeper-bridge-login $beeper_token', then 'sudo systemctl restart beeper-bridge'"
+            ;;
+          *)
+            fail beeper "the bridge answered /health with HTTP $code" \
+              "check $bridge_key is the key the bridge loaded: 'sudo systemctl restart beeper-bridge'"
+            ;;
+        esac
+        return
+      fi
+      # Beeper answers its token-introspection endpoint without a token.
+      curl -fsS -o /dev/null --max-time 10 -X POST -d token=x "$beeper_url/oauth/introspect" 2>/dev/null ||
+        fail beeper "Beeper Desktop is not answering at $beeper_url" "$start_beeper"
+      code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$bridge_url/health" 2>/dev/null) || code=000
+      if [ "$code" != 401 ]; then
+        fail beeper "the bridge at $bridge_url does not answer as expected (HTTP $code)" "read 'journalctl -u beeper-bridge'"
+      fi
+      ok beeper "Beeper Desktop and the bridge answer (run with sudo to also check the token)"
+    }
+
     check_docker
     check_secrets
     check_stack
     check_health
     check_images
     check_backups
+    check_beeper
   '';
 }

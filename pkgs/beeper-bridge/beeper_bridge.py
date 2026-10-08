@@ -18,8 +18,9 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
+import anyio
 import httpx
 from beeper_desktop_api import BeeperDesktop
 from mcp.server.fastmcp import FastMCP
@@ -249,6 +250,17 @@ def build_server(beeper: BeeperDesktop) -> FastMCP:
     return mcp
 
 
+async def _send_json(send: Any, status: int, body: dict[str, Any], headers: tuple[tuple[bytes, bytes], ...] = ()) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json"), *headers],
+        }
+    )
+    await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+
 class RequireBridgeKey:
     """ASGI middleware: reject any HTTP request without the bridge key."""
 
@@ -260,21 +272,33 @@ class RequireBridgeKey:
         if scope["type"] == "http":
             given = dict(scope.get("headers") or []).get(b"authorization", b"")
             if not hmac.compare_digest(given, self.expected):
-                body = json.dumps({"error": "missing or wrong bridge key"}).encode()
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 401,
-                        "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")],
-                    }
-                )
-                await send({"type": "http.response.body", "body": body})
+                await _send_json(send, 401, {"error": "missing or wrong bridge key"}, ((b"www-authenticate", b"Bearer"),))
                 return
         await self.app(scope, receive, send)
 
 
-def build_app(beeper: BeeperDesktop, key: str) -> Any:
-    return RequireBridgeKey(build_server(beeper).streamable_http_app(), key)
+def build_app(beeper: BeeperDesktop, key: str, health: Callable[[], str] | None = None) -> Any:
+    """The MCP app behind the bridge key, plus `GET /health` when `health` is given.
+
+    `health` returns the token's scope or raises; it touches no chats, so a
+    health check proves the whole path to Beeper without reading anything.
+    """
+    mcp_app = build_server(beeper).streamable_http_app()
+
+    async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if health is not None and scope["type"] == "http" and scope["path"] == "/health":
+            try:
+                found = await anyio.to_thread.run_sync(health)
+            except TokenError as e:
+                await _send_json(send, 503, {"ok": False, "error": str(e)})
+            except httpx.HTTPError:
+                await _send_json(send, 503, {"ok": False, "error": "Beeper Desktop's API did not answer; is Beeper running?"})
+            else:
+                await _send_json(send, 200, {"ok": True, "scope": found})
+            return
+        await mcp_app(scope, receive, send)
+
+    return RequireBridgeKey(app, key)
 
 
 def _read_secret(name: str) -> str:
@@ -316,7 +340,9 @@ def main() -> None:
     print(f"beeper-bridge: Beeper token scope is {scope!r}; serving read-only on {host}:{port}", file=sys.stderr)
 
     beeper = BeeperDesktop(access_token=token, base_url=base_url)
-    uvicorn.run(build_app(beeper, key), host=host, port=port, log_level="warning")
+    health_http = httpx.Client(timeout=5)
+    app = build_app(beeper, key, health=lambda: check_token_is_read_only(base_url, token, health_http))
+    uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":
