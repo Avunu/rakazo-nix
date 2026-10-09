@@ -37,6 +37,7 @@
           services.rakazo.upstream = lib.mkDefault rakazo;
         };
       nixosModules.default = self.nixosModules.rakazo;
+      nixosModules.meetings = ./modules/meetings.nix;
 
       packages.${system} = {
         rakazo-secrets = pkgs.callPackage ./pkgs/rakazo-secrets.nix { };
@@ -46,6 +47,8 @@
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
         compose-drift = pkgs.callPackage ./pkgs/compose-drift.nix { };
         beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };
+        meeting-transcribe = pkgs.callPackage ./pkgs/meeting-transcribe.nix { };
+        openwhispr = pkgs.callPackage ./pkgs/openwhispr.nix { };
         default = self.packages.${system}.rakazo-check;
       };
 
@@ -71,6 +74,17 @@
           rev = rakazo.rev;
         };
         beeper-bridge = self.packages.${system}.beeper-bridge;
+        meeting-transcribe = pkgs.callPackage ./tests/meeting-transcribe.nix {
+          inherit (self.packages.${system}) meeting-transcribe;
+        };
+        meetings-service = pkgs.callPackage ./tests/meetings-service.nix {
+          meetingsModule = self.nixosModules.meetings;
+        };
+        openwhispr = self.packages.${system}.openwhispr;
+        meetings-eval = pkgs.callPackage ./tests/meetings-eval.nix {
+          inherit nixpkgs system;
+          meetingsModule = self.nixosModules.meetings;
+        };
         beeper-bridge-service = pkgs.callPackage ./tests/beeper-bridge.nix {
           rakazoModule = self.nixosModules.rakazo;
         };

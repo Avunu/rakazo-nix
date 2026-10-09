@@ -247,6 +247,58 @@ Without sudo it only checks that Beeper Desktop and the bridge answer.
 is closed. To cut bots off, `sudo systemctl stop beeper-bridge`, or revoke the "Rakazo read-only
 bridge" connection in Beeper's settings.
 
+## Meeting transcripts
+
+A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
+and the bots can read. It installs OpenWhispr, the desktop app that records calls (your mic plus the
+other side's audio). It also runs a background service that transcribes anything you drop in
+`~/Meetings/inbox` with whisperx. Everything runs on this machine. The first run downloads the
+speech models (about 1 GB for `small`) from Hugging Face.
+
+```nix
+# /etc/nixos/local.nix
+imports = [ inputs.rakazo-nixos.nixosModules.meetings ];
+services.meetings = {
+  enable = true;
+  user = "alice";
+  # Optional, for speaker labels: a Hugging Face read token, after accepting the
+  # terms of pyannote/speaker-diarization-community-1 on huggingface.co.
+  # hfTokenFile = "/var/lib/meetings/hf-token";   # root-only is fine
+};
+```
+
+The folder:
+
+- `inbox/`: drop recordings here (audio or video). A new file starts a run within seconds, once
+  it has sat unchanged for 30 seconds. Hidden files like `.part` downloads are left until they're
+  renamed. A timer also checks every hour.
+- `transcripts/`: `2026-10-08-weekly-sync.md`, with YAML frontmatter (title, date, duration,
+  speakers, `status: new`) and then one paragraph per speaker turn. Agents read this folder only.
+- `audio/`: each recording after it's transcribed.
+- `failed/`: anything whisperx couldn't read, or that isn't audio, with a `.log` beside it. Move
+  it back to `inbox/` to retry.
+
+A transcript's date is the recording file's modified time. `mv` keeps it, but a plain `cp` makes
+it today, so use `cp -p`. `speakers` are voice labels (`SPEAKER_00`), not names. `attendees` starts
+empty for you or an agent to fill in. `duration` runs to the last words spoken.
+
+Setting up OpenWhispr, once, in its settings:
+
+1. Transcription: pick a local model (Parakeet or a Whisper model) and turn on local speaker
+   detection. Leave cloud transcription, cloud sync and the OpenWhispr account off. The MCP
+   server and API run on OpenWhispr's servers, so don't connect agents to them.
+2. Make a short test call and check that both your voice and the other side are in the transcript.
+3. Find out whether OpenWhispr keeps a meeting's audio as a file you can save. Not checked yet.
+   If it does, put that file in `~/Meetings/inbox`. If not, OpenWhispr's transcript stays in the
+   app until a later step reads its database.
+
+`journalctl -u meeting-transcribe` shows each run. Transcription runs at idle priority, so it
+won't slow a call down. On a laptop CPU, `small` takes roughly as long as the recording. Set
+`model = "medium"` for better accuracy at several times the time. The service can write only the
+meetings folder and can't see the rest of `/home`.
+
+Some places require everyone on a call to agree to be recorded. Say so at the start.
+
 ## Backups
 
 A timer runs `rakazo-backup` once a day. Each run makes a folder like
@@ -397,5 +449,7 @@ only in the store, one full tarball per image per generation.
 whole container stack with tiny stand-in images (start order, health waits, networks, volumes,
 secrets, pruning), runs `rakazo-check` and `rakazo-secrets` against fakes, and runs the drift check
 against upstream's pinned Compose file (plus a companion test that feeds it modified copies and
-expects it to fail). It never downloads the real multi-GB images. Building the host's toplevel
+expects it to fail). For meetings, it runs `meeting-transcribe` against a fake whisperx, boots a VM
+where a file dropped in the inbox comes out as a transcript under the service's sandbox, and builds
+the OpenWhispr package. It never downloads the real multi-GB images. Building the host's toplevel
 does, which proves the fetch. For the real stack, run `rakazo-check` on the machine.
