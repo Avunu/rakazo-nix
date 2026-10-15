@@ -22,6 +22,8 @@
   # Whether the module runs Beeper Desktop as a user service, which changes
   # the advice for starting it.
   beeperDesktopService ? false,
+  # The user whose session runs that service.
+  beeperDesktopUser ? null,
 }:
 writeShellApplication {
   name = "rakazo-check";
@@ -50,6 +52,7 @@ writeShellApplication {
       else
         "'open Beeper Desktop, and set services.rakazo.beeperBridge.desktop.enable so a rebuild cannot leave it closed'"
     }
+    desktop_user=${if beeperDesktopService && beeperDesktopUser != null then beeperDesktopUser else ""}
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
 
     # The long-running services; each container is named rakazo-<service>.
@@ -290,12 +293,32 @@ writeShellApplication {
       ok beeper "Beeper Desktop and the bridge answer (run with sudo to also check the token)"
     }
 
+    # A launcher that also starts Beeper at login (a window manager's
+    # spawn-at-startup, an autostart entry) wins the race for Beeper's
+    # single-instance lock; the service then gives up after its restart limit
+    # and nothing restarts Beeper when it next closes. The losing copy also
+    # holds 23373 for a moment, so the winner's API lands on 23374 and the
+    # bridge can't reach it.
+    check_beeper_desktop() {
+      local state
+      [ -n "$bridge_url" ] && [ -n "$desktop_user" ] && [ -d /run/systemd/system ] || return 0
+      if [ "$(id -un)" = "$desktop_user" ]; then
+        state=$(systemctl --user is-active beeper-desktop 2>/dev/null) || true
+      else
+        state=$(systemctl --user --machine="$desktop_user@" is-active beeper-desktop 2>/dev/null) || true
+      fi
+      [ "$state" = active ] && return 0
+      warn desktop "beeper-desktop is ''${state:-unknown} for $desktop_user, so nothing restarts Beeper if it closes" \
+        "remove any other autostart for Beeper (e.g. spawn-at-startup \"beeper\" in niri), quit Beeper, then as $desktop_user: 'systemctl --user reset-failed beeper-desktop && systemctl --user start beeper-desktop'"
+    }
+
     check_docker
     check_secrets
     check_stack
     check_health
     check_images
     check_backups
+    check_beeper_desktop
     check_beeper
   '';
 }

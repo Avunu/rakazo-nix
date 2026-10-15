@@ -267,6 +267,7 @@ let
     beeperTokenFile = cfg.beeperBridge.tokenFile;
     beeperUrl = cfg.beeperBridge.beeperUrl;
     beeperDesktopService = cfg.beeperBridge.desktop.enable;
+    beeperDesktopUser = cfg.beeperBridge.desktop.user;
   };
 
   # `rakazo ps`, `logs <service>` and `exec <service> …` map service names to
