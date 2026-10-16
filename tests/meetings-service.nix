@@ -18,7 +18,9 @@ let
       shift
     done
     if touch /home/alice/escape 2>/dev/null; then escaped=yes; else escaped=no; fi
-    echo "token=''${HF_TOKEN:-none} hf_home=$HF_HOME escaped=$escaped" \
+    # whisperx's aligner loads this, and downloads it to ~/nltk_data if missing.
+    if [ -d "$NLTK_DATA/tokenizers/punkt_tab/english" ]; then punkt=yes; else punkt=no; fi
+    echo "token=''${HF_TOKEN:-none} hf_home=$HF_HOME escaped=$escaped punkt=$punkt" \
       >/home/alice/Meetings/.cache/fake-env
     stem=$(basename "$audio"); stem=''${stem%.*}
     echo '{"language":"en","segments":[{"start":0,"end":3,"text":" Hello Rakazo.","speaker":"SPEAKER_00"}]}' \
@@ -63,6 +65,7 @@ testers.runNixOSTest {
     env = machine.succeed("cat /home/alice/Meetings/.cache/fake-env")
     assert "token=hf_secret" in env, env
     assert "hf_home=/home/alice/Meetings/.cache/huggingface" in env, env
+    assert "punkt=yes" in env, env
 
     # The sandbox: the rest of alice's home is hidden from the run.
     assert "escaped=no" in env, env

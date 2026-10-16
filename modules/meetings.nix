@@ -135,10 +135,12 @@ in
         XDG_CACHE_HOME = "${cfg.baseDir}/.cache";
         HF_HOME = "${cfg.baseDir}/.cache/huggingface";
         TORCH_HOME = "${cfg.baseDir}/.cache/torch";
-        # Otherwise whisperx's libraries write ~/.config and ~/nltk_data,
-        # which the sandbox hides.
+        # Otherwise matplotlib writes ~/.config, which the sandbox hides.
         MPLCONFIGDIR = "${cfg.baseDir}/.cache/matplotlib";
-        NLTK_DATA = "${cfg.baseDir}/.cache/nltk_data";
+        # The sentence splitter whisperx's aligner loads, from the store.
+        # Without it whisperx downloads it to ~/nltk_data, which the sandbox
+        # hides, and the run fails.
+        NLTK_DATA = "${pkgs.nltk-data.punkt-tab}";
       };
       serviceConfig = {
         Type = "oneshot";
