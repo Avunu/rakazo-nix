@@ -48,6 +48,7 @@
         compose-drift = pkgs.callPackage ./pkgs/compose-drift.nix { };
         beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };
         meeting-transcribe = pkgs.callPackage ./pkgs/meeting-transcribe.nix { };
+        meeting-record = pkgs.callPackage ./pkgs/meeting-record.nix { };
         openwhispr = pkgs.callPackage ./pkgs/openwhispr.nix { };
         default = self.packages.${system}.rakazo-check;
       };
@@ -81,6 +82,9 @@
           meetingsModule = self.nixosModules.meetings;
         };
         openwhispr = self.packages.${system}.openwhispr;
+        # Builds through shellcheck; capture needs a live PipeWire session,
+        # so it's tested by hand (ticket 03).
+        meeting-record = self.packages.${system}.meeting-record;
         meetings-eval = pkgs.callPackage ./tests/meetings-eval.nix {
           inherit nixpkgs system;
           meetingsModule = self.nixosModules.meetings;

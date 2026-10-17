@@ -250,8 +250,9 @@ bridge" connection in Beeper's settings.
 ## Meeting transcripts
 
 A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
-and the bots can read. It installs OpenWhispr, the desktop app that records calls (your mic plus the
-other side's audio). It also runs a background service that transcribes anything you drop in
+and the bots can read. It installs `meeting-record`, which records a call with no bot joining it
+(your mic plus whatever the speakers play, through PipeWire), and OpenWhispr, a desktop app for
+live transcription. It also runs a background service that transcribes anything you drop in
 `~/Meetings/inbox` with whisperx. Everything runs on this machine. The first run downloads the
 speech models (about 1 GB for `small`) from Hugging Face.
 
@@ -281,6 +282,12 @@ The folder:
 A transcript's date is the recording file's modified time. `mv` keeps it, but a plain `cp` makes
 it today, so use `cp -p`. `speakers` are voice labels (`SPEAKER_00`), not names. `attendees` starts
 empty for you or an agent to fill in. `duration` runs to the last words spoken.
+
+To record a call, run `meeting-record weekly-sync` (or bind `meeting-record` to a key) when it
+starts, and run `meeting-record` again when it ends. The recording lands in `inbox/` as
+`weekly-sync.flac` and is transcribed from there. It records the output that was the default
+when you started, so switch to your headset first. Some places need everyone's consent to
+record a call, so say so at the start.
 
 Setting up OpenWhispr, once, in its settings:
 
