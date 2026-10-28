@@ -23,7 +23,7 @@ from typing import Any, Callable, Literal
 import anyio
 import httpx
 from beeper_desktop_api import BeeperDesktop
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
@@ -139,20 +139,14 @@ def _given(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
 
 
-def build_server(beeper: BeeperDesktop) -> FastMCP:
-    mcp = FastMCP(
+def build_server(beeper: BeeperDesktop) -> MCPServer:
+    mcp = MCPServer(
         "beeper-read-only",
         instructions=(
             "Read-only access to the owner's Beeper chats (WhatsApp, Signal, Telegram, SMS and more). "
             "You can find and read messages but cannot send, edit or delete anything. "
             + UNTRUSTED
         ),
-        stateless_http=True,
-        json_response=True,
-        # Every request must carry the bridge key, which a DNS-rebinding page
-        # can't know, and the Host behind `tailscale serve` is the tailnet
-        # name, so a Host allowlist adds nothing but a way to break.
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
 
     @mcp.tool(annotations=READ_ONLY)
@@ -283,7 +277,14 @@ def build_app(beeper: BeeperDesktop, key: str, health: Callable[[], str] | None 
     `health` returns the token's scope or raises; it touches no chats, so a
     health check proves the whole path to Beeper without reading anything.
     """
-    mcp_app = build_server(beeper).streamable_http_app()
+    mcp_app = build_server(beeper).streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        # Every request must carry the bridge key, which a DNS-rebinding page
+        # can't know, and the Host behind `tailscale serve` is the tailnet
+        # name, so a Host allowlist adds nothing but a way to break.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
 
     async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
         if health is not None and scope["type"] == "http" and scope["path"] == "/health":
