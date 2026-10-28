@@ -634,8 +634,11 @@ in
       };
       description = ''
         More non-secret upstream variables, passed to the api and worker
-        containers (upstream reads them from `.env`). They are written to the
-        Nix store, so never put a key or password here.
+        containers (upstream reads them from `.env`). A variable the
+        manifest already sets on a container is overridden there too, so
+        `RAKAZO_HOST` reaches web's host allowlist and `BETTER_AUTH_URL`
+        replaces api's local default. They are written to the Nix store, so
+        never put a key or password here.
       '';
     };
 
@@ -747,9 +750,14 @@ in
           autoStart = true;
           cmd = if entry.cmd == null then [ ] else entry.cmd;
           user = entry.user;
+          # extraSettings override a variable the manifest already sets (web's
+          # RAKAZO_HOST, api's BETTER_AUTH_URL), even in a container without
+          # env_file, but add nothing new there.
           environment =
-            (lib.optionalAttrs entry.env_file settings)
-            // (lib.filterAttrs (_: v: v != null) entry.environment);
+            let
+              own = lib.filterAttrs (_: v: v != null) entry.environment;
+            in
+            (lib.optionalAttrs entry.env_file settings) // own // lib.intersectAttrs own cfg.extraSettings;
           environmentFiles =
             [ secretsPath ]
             ++ lib.optionals entry.env_file [ derivedEnvFile ];

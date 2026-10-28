@@ -72,6 +72,11 @@ let
         allowlist = [ "@example.com" ];
       };
       backup.enable = false;
+      extraSettings = {
+        RAKAZO_HOST = "host.tailnet.ts.net";
+        BETTER_AUTH_URL = "https://host.tailnet.ts.net";
+        SANDBOX_IDLE_MS = "300000";
+      };
     };
   };
   # A local checkout has no rev; the lock pins the images, so evaluation
@@ -219,6 +224,12 @@ let
       && has env "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
       && has env "SIGNUPS_ENABLED" "false"
       && has env "SIGNUP_ALLOWLIST" "@example.com"
+    ))
+    (expect "extraSettings override the manifest's own variables" (
+      has (envOf configured "web") "RAKAZO_HOST" "host.tailnet.ts.net"
+      && has (envOf configured "api") "BETTER_AUTH_URL" "https://host.tailnet.ts.net"
+      && has (envOf configured "api") "SANDBOX_IDLE_MS" "300000"
+      && !((envOf configured "web") ? SANDBOX_IDLE_MS)
     ))
     (expect "the worker never sees the auth or screen-proxy secrets" (
       has (envOf enabled "worker") "BETTER_AUTH_SECRET" ""
