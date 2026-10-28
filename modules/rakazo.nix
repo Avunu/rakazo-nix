@@ -914,7 +914,12 @@ in
             "rakazo-networks.service"
             "rakazo-images.service"
           ];
+          # The app image's corepack downloads pnpm from npmjs.org on every
+          # start. Started before DNS works, api crashed at boot and took web
+          # and worker down with it as failed dependencies, never retried.
+          wants = [ "network-online.target" ];
           after = [
+            "network-online.target"
             "rakazo-env.service"
             "rakazo-networks.service"
             "rakazo-images.service"
