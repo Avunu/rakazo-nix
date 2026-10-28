@@ -47,6 +47,7 @@
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
         compose-drift = pkgs.callPackage ./pkgs/compose-drift.nix { };
         beeper-bridge = pkgs.callPackage ./pkgs/beeper-bridge { };
+        lifeos-bridge = pkgs.callPackage ./pkgs/lifeos-bridge { };
         meeting-transcribe = pkgs.callPackage ./pkgs/meeting-transcribe.nix { };
         meeting-record = pkgs.callPackage ./pkgs/meeting-record.nix { };
         openwhispr = pkgs.callPackage ./pkgs/openwhispr.nix { };
@@ -75,6 +76,7 @@
           rev = rakazo.rev;
         };
         beeper-bridge = self.packages.${system}.beeper-bridge;
+        lifeos-bridge = self.packages.${system}.lifeos-bridge;
         meeting-transcribe = pkgs.callPackage ./tests/meeting-transcribe.nix {
           inherit (self.packages.${system}) meeting-transcribe;
         };
@@ -90,6 +92,9 @@
           meetingsModule = self.nixosModules.meetings;
         };
         beeper-bridge-service = pkgs.callPackage ./tests/beeper-bridge.nix {
+          rakazoModule = self.nixosModules.rakazo;
+        };
+        lifeos-bridge-service = pkgs.callPackage ./tests/lifeos-bridge.nix {
           rakazoModule = self.nixosModules.rakazo;
         };
         computer-isolation = pkgs.callPackage ./tests/computer-isolation.nix {

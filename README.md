@@ -247,6 +247,42 @@ Without sudo it only checks that Beeper Desktop and the bridge answer.
 is closed. To cut bots off, `sudo systemctl stop beeper-bridge`, or revoke the "Rakazo read-only
 bridge" connection in Beeper's settings.
 
+## Read-only LifeOS bridge
+
+Lets bots read your LifeOS context, so your bots work from your actual mission,
+goals and projects. It offers four read tools: `list_documents`, `read_document`, `search_memory`
+and `get_memory`. Nothing can be written.
+
+- Bots read only the documents named in `lifeosBridge.documents` (paths under `LIFEOS/USER`).
+  The default is your whole context: TELOS, identity, projects, contacts, finances and health.
+  Credentials, `SECURITY/` and `CONFIG/` are never on it. Asking for anything else is refused.
+- Text inside `<private>…</private>` is never returned, the same rule Cortex follows.
+- Memory goes through LifeOS's own Cortex CLI, and only its read commands. Arguments can't
+  become Cortex options.
+- It runs as your user with your home read-only, plus the Beeper bridge's sandbox.
+
+Everything it returns is sent to Rakazo's model provider. Trim `documents` to share less.
+
+Setup:
+
+1. In `/etc/nixos/local.nix`, turn it on and rebuild:
+   ```nix
+   services.rakazo.lifeosBridge = {
+     enable = true;
+     user = "alice";
+   };
+   ```
+2. Give it an HTTPS address on your tailnet:
+   ```sh
+   sudo tailscale serve --bg --https=8444 23381
+   ```
+3. In Rakazo, go to **Integrations** and add an MCP server with URL
+   `https://<machine>.<tailnet>.ts.net:8444/mcp`. For the token, paste the key from
+   `sudo cat /var/lib/rakazo/lifeos-bridge.key`.
+
+`curl -H "authorization: Bearer <key>" http://127.0.0.1:23381/health` reports missing documents
+and how many memory records Cortex holds.
+
 ## Meeting transcripts
 
 A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
