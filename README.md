@@ -21,7 +21,8 @@ on real Docker), one systemd unit each, all grouped under `rakazo.target`:
 - **Secrets stay out of Nix.** Everything in your NixOS config ends up in `/nix/store`, which any
   user can read. So secrets are generated on the machine, in a file only root can read.
 - **Loopback only.** The web UI is at <http://127.0.0.1:5173>. Nothing is reachable from the
-  network.
+  network unless you put it on your tailnet yourself (see
+  [Reaching it from your tailnet](#reaching-it-from-your-tailnet)).
 
 ## Install
 
@@ -58,6 +59,25 @@ Docker, so allow a few minutes.
 If you are moving from the older Compose-based module: the first switch stops the old stack
 (without deleting volumes) and starts the new containers on the same `rakazo_pgdata` and
 `rakazo_appdata` volumes. Your users, bots and bot homes carry over.
+
+### Reaching it from your tailnet
+
+To use Rakazo from your phone or another machine, give the web UI an HTTPS address with
+`sudo tailscale serve --bg 5173`, then tell Rakazo that address is its own:
+
+```nix
+services.rakazo.extraSettings = {
+  BETTER_AUTH_URL = "https://<machine>.<tailnet>.ts.net";
+  WEB_ORIGIN = "https://<machine>.<tailnet>.ts.net";
+  API_URL = "https://<machine>.<tailnet>.ts.net";
+  RAKAZO_HOST = "<machine>.<tailnet>.ts.net";
+};
+```
+
+After that, **sign in only at the tailnet address**, on this machine too.
+<http://127.0.0.1:5173> still loads, because `tailscale serve` reaches the app through that port,
+but the login refuses it: Better Auth accepts sign-ins only from the origin in `BETTER_AUTH_URL`,
+and the API logs `Invalid origin: http://127.0.0.1:5173` with a 403.
 
 ## Everyday commands
 
@@ -485,6 +505,10 @@ only in the store, one full tarball per image per generation.
   checkout (`git+file:`), uncommitted changes in that checkout make `nix flake update` refuse to
   write the lock file. That skips every update, nixpkgs included. Commit or stash, and the next
   hourly run catches up.
+- **The password is right but sign-in fails.** If you set `BETTER_AUTH_URL` to a tailnet address,
+  you are probably on <http://127.0.0.1:5173>. `sudo rakazo logs api` shows `Invalid origin`. Sign
+  in at the tailnet address instead (see
+  [Reaching it from your tailnet](#reaching-it-from-your-tailnet)).
 
 ## Development
 
