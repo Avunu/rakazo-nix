@@ -927,6 +927,10 @@ in
       # changes on those switches, so it doesn't carry that along.
       requires = [ "rakazo-ready.service" ];
       after = [ "rakazo-ready.service" ];
+      # Keep every container running until the target is active. Restart= 
+      #never restries a unit that failed on a depedency, so after a boot
+      #where api crashed (no DNS yet), web and worker stayed down for good.
+      upholds = map (service: "docker-rakazo-${service}.service") (lib.attrNames services);
     };
 
     systemd.services = {
