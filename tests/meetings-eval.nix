@@ -1,5 +1,5 @@
 # Evaluates a system with the meetings module at its defaults (real whisperx,
-# OpenWhispr), without building it, and checks a secret given as a Nix path
+# meeting-record), without building it, and checks a secret given as a Nix path
 # is refused rather than copied into the store.
 {
   nixpkgs,

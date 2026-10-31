@@ -307,9 +307,8 @@ and how many memory records Cortex holds.
 
 A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
 and the bots can read. It installs `meeting-record`, which records a call with no bot joining it
-(your mic plus whatever the speakers play, through PipeWire), and OpenWhispr, a desktop app for
-live transcription. It also runs a background service that transcribes anything you drop in
-`~/Meetings/inbox` with whisperx. Everything runs on this machine. The first run downloads the
+(your mic plus whatever the speakers play, through PipeWire). It also runs a background service
+that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everything runs on this machine. The first run downloads the
 speech models (about 1 GB for `small`) from Hugging Face.
 
 ```nix
@@ -344,16 +343,6 @@ starts, and run `meeting-record` again when it ends. The recording lands in `inb
 `weekly-sync.flac` and is transcribed from there. It records the output that was the default
 when you started, so switch to your headset first. Some places need everyone's consent to
 record a call, so say so at the start.
-
-Setting up OpenWhispr, once, in its settings:
-
-1. Transcription: pick a local model (Parakeet or a Whisper model) and turn on local speaker
-   detection. Leave cloud transcription, cloud sync and the OpenWhispr account off. The MCP
-   server and API run on OpenWhispr's servers, so don't connect agents to them.
-2. Make a short test call and check that both your voice and the other side are in the transcript.
-3. Find out whether OpenWhispr keeps a meeting's audio as a file you can save. Not checked yet.
-   If it does, put that file in `~/Meetings/inbox`. If not, OpenWhispr's transcript stays in the
-   app until a later step reads its database.
 
 `journalctl -u meeting-transcribe` shows each run. Transcription runs at idle priority, so it
 won't slow a call down. On a laptop CPU, `small` takes roughly as long as the recording. Set
@@ -518,5 +507,5 @@ secrets, pruning), runs `rakazo-check` and `rakazo-secrets` against fakes, and r
 against upstream's pinned Compose file (plus a companion test that feeds it modified copies and
 expects it to fail). For meetings, it runs `meeting-transcribe` against a fake whisperx, boots a VM
 where a file dropped in the inbox comes out as a transcript under the service's sandbox, and builds
-the OpenWhispr package. It never downloads the real multi-GB images. Building the host's toplevel
+`meeting-record`. It never downloads the real multi-GB images. Building the host's toplevel
 does, which proves the fetch. For the real stack, run `rakazo-check` on the machine.

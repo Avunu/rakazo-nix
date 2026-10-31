@@ -43,8 +43,6 @@ testers.runNixOSTest {
       user = "alice";
       whisperx = fakeWhisperx;
       hfTokenFile = "/etc/meetings-hf-token";
-      # The real AppImage is big; its build is checked on its own.
-      openwhispr.enable = false;
     };
   };
   testScript = ''

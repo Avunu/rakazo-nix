@@ -1,9 +1,8 @@
 # Meeting capture and transcription for agents to read.
 #
 # meeting-record captures a call with no bot in it: the mic plus whatever the
-# speakers play, through PipeWire, saved straight to the inbox. OpenWhispr is
-# the desktop app for live transcription. Anything dropped in
-# <baseDir>/inbox (an OpenWhispr export, a phone recording, a Zoom file) is
+# speakers play, through PipeWire, saved straight to the inbox. Anything
+# dropped in <baseDir>/inbox (a recording, a phone memo, a Zoom file) is
 # transcribed by whisperx on this machine and written as Markdown to
 # <baseDir>/transcripts, which is the one place LifeOS and Rakazo read.
 # Nothing here sends audio or text off the machine; the first run downloads
@@ -92,28 +91,12 @@ in
         and speakers into the inbox. Needs PipeWire; bind it to a key.
       '';
     };
-
-    openwhispr = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Install the OpenWhispr desktop app for recording calls.";
-      };
-      package = mkOption {
-        type = types.package;
-        default = pkgs.callPackage ../pkgs/openwhispr.nix { };
-        defaultText = lib.literalExpression "pkgs/openwhispr.nix";
-        description = "The OpenWhispr build to install.";
-      };
-    };
   };
 
   config = mkIf cfg.enable {
-    environment.systemPackages =
-      lib.optional cfg.openwhispr.enable cfg.openwhispr.package
-      ++ lib.optional cfg.recorder.enable (
-        pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; }
-      );
+    environment.systemPackages = lib.optional cfg.recorder.enable (
+      pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; }
+    );
 
     # Before boot finishes, so the path unit has an inbox to watch.
     systemd.tmpfiles.rules = map (d: "d ${d} 0700 ${cfg.user} ${group} -") [
