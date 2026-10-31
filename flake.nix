@@ -50,6 +50,7 @@
         lifeos-bridge = pkgs.callPackage ./pkgs/lifeos-bridge { };
         meeting-transcribe = pkgs.callPackage ./pkgs/meeting-transcribe.nix { };
         meeting-record = pkgs.callPackage ./pkgs/meeting-record.nix { };
+        meeting-notify = pkgs.callPackage ./pkgs/meeting-notify.nix { };
         default = self.packages.${system}.rakazo-check;
       };
 
@@ -82,9 +83,14 @@
         meetings-service = pkgs.callPackage ./tests/meetings-service.nix {
           meetingsModule = self.nixosModules.meetings;
         };
-        # Builds through shellcheck; capture needs a live PipeWire session,
-        # so it's tested by hand (ticket 03).
-        meeting-record = self.packages.${system}.meeting-record;
+        # Builds through shellcheck, then checks the status line the bar reads;
+        # capture needs a live PipeWire session, so it's tested by hand.
+        meeting-record = pkgs.callPackage ./tests/meeting-record.nix {
+          inherit (self.packages.${system}) meeting-record;
+        };
+        meeting-notify = pkgs.callPackage ./tests/meeting-notify.nix {
+          inherit (self.packages.${system}) meeting-notify;
+        };
         meetings-eval = pkgs.callPackage ./tests/meetings-eval.nix {
           inherit nixpkgs system;
           meetingsModule = self.nixosModules.meetings;

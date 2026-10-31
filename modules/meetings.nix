@@ -25,6 +25,7 @@ let
   group = config.users.users.${cfg.user}.group;
 
   meeting-transcribe = pkgs.callPackage ../pkgs/meeting-transcribe.nix { };
+  meeting-notify = pkgs.callPackage ../pkgs/meeting-notify.nix { };
 
   # As in rakazo.nix: a string, so a secret file is never copied into the
   # world-readable Nix store.
@@ -88,15 +89,63 @@ in
       default = true;
       description = ''
         Install `meeting-record`, which toggles a recording of the default mic
-        and speakers into the inbox. Needs PipeWire; bind it to a key.
+        and speakers into the inbox. Needs PipeWire; bind it to a key, or add
+        the Noctalia bar button it ships (see the README).
+      '';
+    };
+
+    recorder.voiceModel = mkOption {
+      type = types.nullOr absolutePath;
+      default = null;
+      example = "/etc/piper/voice/en_US-amy-medium.onnx";
+      description = ''
+        A Piper voice (.onnx) that says "let everyone know this call is being
+        recorded" when a recording starts. Null shows the reminder as a
+        notification only.
+      '';
+    };
+
+    recorder.notify.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Run `meeting-notify` in the user's desktop session: a notification
+        when a transcript is ready (click to open it), and when a recording
+        can't be transcribed (with a Try again button).
       '';
     };
   };
 
   config = mkIf cfg.enable {
     environment.systemPackages = lib.optional cfg.recorder.enable (
-      pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; }
+      pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; inherit (cfg.recorder) voiceModel; }
     );
+
+    # Outside the transcriber's sandbox, which can't reach the desktop on
+    # purpose. It only reads the meetings folder, and moves a failed recording
+    # back to the inbox when its Try again button is clicked.
+    systemd.user.services.meeting-notify = mkIf (cfg.recorder.enable && cfg.recorder.notify.enable) {
+      description = "Notifications for new meeting transcripts";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      unitConfig.ConditionUser = cfg.user;
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          (lib.getExe meeting-notify)
+          "--base-dir"
+          cfg.baseDir
+          "--state-file"
+          "%S/meeting-notify/seen.json"
+          "--notify-send"
+          "${pkgs.libnotify}/bin/notify-send"
+          "--open"
+          "${pkgs.xdg-utils}/bin/xdg-open"
+        ];
+        Restart = "on-failure";
+        Nice = 10;
+      };
+    };
 
     # Before boot finishes, so the path unit has an inbox to watch.
     systemd.tmpfiles.rules = map (d: "d ${d} 0700 ${cfg.user} ${group} -") [

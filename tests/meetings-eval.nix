@@ -33,7 +33,10 @@ let
 
   evaluates = config: builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
 
-  withToken = evalHost { services.meetings.hfTokenFile = "/var/lib/meetings/hf-token"; };
+  withToken = evalHost {
+    services.meetings.hfTokenFile = "/var/lib/meetings/hf-token";
+    services.meetings.recorder.voiceModel = "/etc/piper/voice/en_US-amy-medium.onnx";
+  };
   storeToken = builtins.tryEval (
     evaluates (evalHost {
       services.meetings.hfTokenFile = ./meetings-eval.nix;
