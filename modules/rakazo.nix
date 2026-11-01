@@ -112,6 +112,8 @@ let
 
   # Loads the pinned computer image under the tag the supervisor asks for,
   # so bot computers start without the supervisor pulling from the registry.
+  # A recorded exception to "no boot scripts": the supervisor starts bot
+  # computers itself, they aren't oci-containers, so no `imageFile` loads it.
   # It runs again whenever the store path changes, and after every Docker
   # prune (a prune with --all deletes the image whenever no bot is running).
   rakazo-computer-image = pkgs.writeShellApplication {
@@ -123,15 +125,16 @@ let
     '';
   };
 
-  # Four containers share the app image; four concurrent `docker load` of one
-  # image cancel each other, so it is loaded once here and the containers
-  # start only after it.
-  rakazo-images = pkgs.writeShellApplication {
-    name = "rakazo-images";
-    runtimeInputs = [ docker ];
-    text = ''
-      ${docker}/bin/docker load -i ${cfg.images.app}
-    '';
+  # oci-containers loads a container's `imageFile` in that unit's own
+  # ExecStartPre, on every start. Several containers share the app image, and
+  # concurrent loads of one image fight over its layers ("layer.tar locked"),
+  # so exactly one container per image carries `imageFile`: the first to
+  # start. Every other container on that image orders after it. A rebuild
+  # that leaves the loader's unit unchanged doesn't restart it, so nothing
+  # is reloaded.
+  imageLoader = {
+    app = "supervisor";
+    postgres = "postgres";
   };
 
   # A container's unit counts as started only once Docker reports the
@@ -788,7 +791,7 @@ in
         name = "rakazo-${service}";
         value = {
           image = imageRef entry.image;
-          imageFile = cfg.images.${entry.image};
+          imageFile = if imageLoader.${entry.image} == service then cfg.images.${entry.image} else null;
           # Images only ever come from the Nix store through `docker load`; a
           # failed load fails the unit rather than quietly downloading.
           pull = "never";
@@ -874,7 +877,6 @@ in
       wants = [
         "rakazo-networks.service"
         "rakazo-computer-image.service"
-        "rakazo-images.service"
       ];
       # rakazo-ready is the only hard (Requires) dependency: it checks every
       # container, so a container that fails to start fails the target's own
@@ -924,18 +926,6 @@ in
         };
       };
 
-      rakazo-images = {
-        description = "Load Rakazo's images from the Nix store into Docker";
-        wantedBy = [ "rakazo.target" ];
-        partOf = [ "rakazo.target" ];
-        after = [ "docker.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${rakazo-images}/bin/rakazo-images";
-        };
-      };
-
       rakazo-ready = {
         description = "Confirm every Rakazo container actually started";
         after = map (service: "docker-rakazo-${service}.service") (lib.attrNames services);
@@ -951,10 +941,7 @@ in
         value = {
           wantedBy = lib.mkForce [ "rakazo.target" ];
           partOf = [ "rakazo.target" ];
-          requires = [
-            "rakazo-networks.service"
-            "rakazo-images.service"
-          ];
+          requires = [ "rakazo-networks.service" ];
           # The app image's corepack downloads pnpm from npmjs.org on every
           # start. Started before DNS works, api crashed at boot and took web
           # and worker down with it as failed dependencies, never retried.
@@ -962,7 +949,9 @@ in
           after = [
             "network-online.target"
             "rakazo-networks.service"
-            "rakazo-images.service"
+          ]
+          ++ lib.optionals (imageLoader.${services.${service}.image} != service) [
+            "docker-rakazo-${imageLoader.${services.${service}.image}}.service"
           ]
           ++ lib.optionals (service == "supervisor") [ "rakazo-computer-image.service" ];
           # A check, not a generator: a missing or malformed secret stops the

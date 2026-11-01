@@ -204,6 +204,7 @@ testers.runNixOSTest {
       vmIp = nodes.machine.networking.primaryIPAddress;
       secrets = nodes.machine.services.rakazo.secretsFile;
       computerRef = "${imageLock.images.computer.name}:${imageLock.images.computer.tag}";
+      appRef = "${imageLock.images.app.name}:${imageLock.images.app.tag}";
     in
     ''
       # Rebooting is part of the test (the stack must come back), so the VM
@@ -336,7 +337,7 @@ testers.runNixOSTest {
           assert "172.29.9.0/24" in msg and "172.29.0.0/24" in msg, msg
           machine.execute("docker network rm rakazo_app")
 
-      with subtest("after a prune the computer image is back and the stack restarts from the store"):
+      with subtest("after a prune the computer image is back and a cold Docker loads the stack once per image"):
           # The stack is stopped, so every image is unused: a prune with --all
           # deletes them all, including the computer image. The loader unit is
           # wanted by the prune, so it runs again right after.
@@ -345,8 +346,15 @@ testers.runNixOSTest {
           machine.wait_until_succeeds("docker image inspect ${computerRef}")
           # Starting the stack loads every image from the store alone; the VM
           # has no registry access, so this also proves pull = "never" holds.
+          cold_since = machine.succeed("date -u +%Y-%m-%dT%H:%M:%S").strip()
           machine.execute("systemctl start rakazo.target")
           machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+          # The app image is shared by four containers; only the supervisor
+          # loads it, so loads never race over the same layers.
+          dockerd = machine.succeed(f"journalctl -u docker.service --since '{cold_since}' --no-pager")
+          assert "locked for" not in dockerd, "concurrent loads of one image raced"
+          loaders = machine.succeed(f"journalctl --since '{cold_since}' --no-pager -o cat | grep -c 'Loaded image: ${appRef}' || true").strip()
+          assert loaders == "1", f"the app image was loaded {loaders} times"
 
       with subtest("an api/worker-only setting restarts api and worker, not postgres"):
           before = {
@@ -355,6 +363,7 @@ testers.runNixOSTest {
                 ).strip()
               for name in ["rakazo-postgres", "rakazo-api", "rakazo-worker"]
           }
+          switch_since = machine.succeed("date -u +%Y-%m-%dT%H:%M:%S").strip()
           machine.succeed(
               "/run/current-system/specialisation/app-setting/bin/switch-to-configuration switch"
           )
@@ -369,6 +378,9 @@ testers.runNixOSTest {
               "postgres restarted for an app-only setting"
           assert after["rakazo-api"] != before["rakazo-api"], "api did not restart"
           assert after["rakazo-worker"] != before["rakazo-worker"], "worker did not restart"
+          # The loaders' units didn't change, so the switch reloaded nothing.
+          switched = machine.succeed(f"journalctl --since '{switch_since}' --no-pager -o cat")
+          assert "Loaded image" not in switched, "an unchanged image was reloaded"
 
       # The second VM: postgres never becomes healthy, so its unit must fail
       # within startTimeout (set to 20s on that node) and rakazo.target must

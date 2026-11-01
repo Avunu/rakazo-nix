@@ -213,11 +213,22 @@ let
           c = container enabled service;
           key = if service == "postgres" then "postgres" else "app";
         in
-        c.pull == "never"
-        && c.image == imageRefOf key
-        && c.imageFile == enabled.services.rakazo.images.${key}
-        && c.autoStart
+        c.pull == "never" && c.image == imageRefOf key && c.autoStart
       ) names
+    ))
+    (expect "one container per image loads it, and the others on that image start after it" (
+      (container enabled "postgres").imageFile == enabled.services.rakazo.images.postgres
+      && (container enabled "supervisor").imageFile == enabled.services.rakazo.images.app
+      && lib.all (
+        s:
+        (container enabled s).imageFile == null
+        && lib.elem "docker-rakazo-supervisor.service" (unit enabled s).after
+      ) [
+        "api"
+        "worker"
+        "web"
+      ]
+      && !(enabled.systemd.services ? rakazo-images)
     ))
     (expect "rakazo.target pulls in every container" (
       enabled.systemd.targets.rakazo.wantedBy == [ "multi-user.target" ]
@@ -380,7 +391,7 @@ let
     ))
     (expect "image options are plain packages that can be swapped" (
       swapped.services.rakazo.images.app.name == "fake-app-image"
-      && (container swapped "api").imageFile == swapped.services.rakazo.images.app
+      && (container swapped "supervisor").imageFile == swapped.services.rakazo.images.app
       && evaluates swapped != ""
     ))
     (expect "bot networks come from the pool and the firewall confines them" (
