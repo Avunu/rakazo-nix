@@ -114,6 +114,12 @@ let
   staleImageTag = removedOption "imageTag";
   staleComputerImageTag = removedOption "computerImageTag";
   staleOpenrouterKeyFile = removedOption "openrouterKeyFile";
+  staleBusybox = evalHost {
+    services.rakazo = {
+      enable = true;
+      images.busybox = nixpkgs.legacyPackages.${system}.hello;
+    };
+  };
 
   # Secrets come only from secretsFile; there is no generated fallback.
   noSecretsFile = evalHostWith { } { services.rakazo.enable = true; };
@@ -376,7 +382,7 @@ let
         "worker"
       ]
       && !(lib.hasInfix "chown" enabled.systemd.services."docker-rakazo-supervisor".preStart)
-      && !(enabled.services.rakazo.images ? busybox)
+
     ))
     (expect "every container with a health check waits inside its start job; web waits for the UI" (
       lib.all (
@@ -394,7 +400,7 @@ let
       && lib.all (
         s:
         enabled.systemd.services."docker-rakazo-${s}".serviceConfig.TimeoutStartSec
-        == "330s"
+        == (if s == "migrate" then "30min" else "330s")
       ) names
     ))
     (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
@@ -420,6 +426,7 @@ let
       && mentions staleComputerImageTag "computerImageTag"
       && mentions staleOpenrouterKeyFile "OPENROUTER_API_KEY"
       && mentions staleOpenrouterKeyFile "secretsFile"
+      && mentions staleBusybox "tmpfiles"
     ))
     (expect "a lock/upstream commit mismatch fails naming both commits" (
       lib.any (

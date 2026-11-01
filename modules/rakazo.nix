@@ -281,7 +281,8 @@ let
       ;
     expectedImages = pkgs.callPackage ../pkgs/expected-images.nix { } {
       containers = lib.mapAttrs (_: entry: entry.image) services;
-      images = cfg.images;
+      # Only the locked images; `images.busybox` is a removed-option stub.
+      images = lib.intersectAttrs imageLock.images cfg.images;
       lock = imageLock.images;
     };
     inherit (cfg) secretsFile;
@@ -367,8 +368,8 @@ let
         >"$tmp/rakazo.dump"
       docker exec -i rakazo-postgres pg_restore --list <"$tmp/rakazo.dump" >/dev/null
 
-      # Read the folder from the host: bot homes hold files the cap-dropped
-      # app containers can't read.
+      # Read the folder from the host, as root: the backup must not depend on
+      # a container's view or permissions.
       appdata=${lib.escapeShellArg hostVolumes.rakazo_appdata}
       # Bots write while this runs; tar exits 1 for "file changed as we read
       # it", which still yields a usable archive. Only 2 is fatal.
@@ -444,6 +445,10 @@ in
     (lib.mkRemovedOptionModule [ "services" "rakazo" "computerImageTag" ] ''
       Images are pinned by digest, not by tag: see the image lock
       (image-lock.json) and `services.rakazo.images.computer`.
+    '')
+    (lib.mkRemovedOptionModule [ "services" "rakazo" "images" "busybox" ] ''
+      Nothing uses busybox any more: the app data folder's owner comes from
+      systemd.tmpfiles rules instead of a chown container.
     '')
     (lib.mkRemovedOptionModule [ "services" "rakazo" "openrouterKeyFile" ] ''
       Put OPENROUTER_API_KEY=<key> in the encrypted env file that
@@ -957,9 +962,9 @@ in
       # Keep every container running until the target is active. Restart= 
       #never restries a unit that failed on a depedency, so after a boot
       #where api crashed (no DNS yet), web and worker stayed down for good.
-      # A one-shot (migrate) isn't upheld: a failed migration must stay
-      # failed, not be retried blindly. api requires it, so a retried api
-      # still runs it first.
+      # A one-shot (migrate) isn't upheld itself. api is, and requires it, so
+      # each retry of api starts a fresh migration attempt first (upstream's
+      # db:deploy is safe to rerun); until one succeeds, api stays down.
       upholds = map (service: "docker-rakazo-${service}.service") (
         lib.attrNames (lib.filterAttrs (_: e: !oneShot e) services)
       );
@@ -1036,17 +1041,20 @@ in
             )
           );
         }
-        # A container whose dependents need it healthy (postgres, supervisor,
-        # api) waits inside its own start job: the unit counts as started only
-        # once Docker reports the container healthy. The web unit waits for
+        # Every container with a health check waits inside its own start job:
+        # the unit counts as started only once Docker reports it healthy. The web unit waits for
         # the UI to answer. startTimeout bounds the wait, and the unit fails
         # instead of hanging the switch.
         // {
           serviceConfig =
             {
               # oci-containers sets "0" (no timeout); the wait inside the
-              # start job (or a migration) must still be bounded.
-              TimeoutStartSec = lib.mkForce "${toString (cfg.startTimeout + 30)}s";
+              # start job must still be bounded. A migration on a big
+              # database can take longer than a health wait, so it gets 30
+              # minutes instead.
+              TimeoutStartSec = lib.mkForce (
+                if oneShot services.${service} then "30min" else "${toString (cfg.startTimeout + 30)}s"
+              );
             }
             // lib.optionalAttrs (service == "web") {
               ExecStartPost = "${waitWeb}/bin/rakazo-wait-web";

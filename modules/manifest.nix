@@ -260,8 +260,7 @@ in
       OIDC_ALLOW_SIGNUP_BYPASS = "false";
       SCREEN_PROXY_SECRET = null;
     };
-    passthrough = words ''
-      ${builtins.concatStringsSep " " appPassthrough}
+    passthrough = builtins.sort builtins.lessThan (appPassthrough ++ words ''
       API_PORT BETTER_AUTH_SECRET CLIENT_IP_HEADER CRISP_WEBSITE_ID EMAIL_API_KEY EMAIL_FROM
       EMAIL_PROVIDER EMAIL_REPLY_TO INTEGRATIONS_CATALOG_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET
       OIDC_ISSUER PASSKEY_ANDROID_CERT_SHA256 PASSKEY_APPLE_APP_IDS PRIVACY_POLICY_URL
@@ -270,7 +269,7 @@ in
       SMTP_URL SPACE_TEARDOWN_TIMEOUT_MS STRIPE_PRICE_ID STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET
       TEAM_CHAT_BOT_ID TEAM_CHAT_JUDGE_MODEL TEAM_CHAT_JUDGE_PROVIDER TRUSTED_PROXIES
       VOICE_SUMMARY_MIN_CHARS WELCOME_EMAIL_ENABLED
-    '';
+    '');
     volumes = [ "rakazo_appdata:/data" ];
     # Compose's order. Docker puts a container's service-name alias on the
     # first network listed, and web, worker and the supervisor reach api by
@@ -311,10 +310,9 @@ in
     init = true;
     env_file = false;
     environment = appEnvironment;
-    passthrough = words ''
-      ${builtins.concatStringsSep " " appPassthrough}
+    passthrough = builtins.sort builtins.lessThan (appPassthrough ++ words ''
       GRAPHILE_WORKER_CONCURRENCY
-    '';
+    '');
     volumes = [ "rakazo_appdata:/data" ];
     networks = [
       "app"

@@ -139,7 +139,9 @@ The two URLs are written out because Nix can't build them without putting a pass
 
 **Each container gets only what upstream gives it.** The one file goes to every container, but any
 secret a container doesn't read is set to empty there. So only `migrate` sees the owner login,
-only `postgres` sees `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`.
+only `postgres` sees `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`. This
+works from upstream's variable names: a key upstream doesn't list anywhere reaches every container,
+so don't put unrelated secrets in this file.
 
 The module never writes this file. Before each container starts, `rakazo-secrets validate` checks
 it: owned by root, not readable by group or others, every secret set, `ENCRYPTION_KEY` 64 hex,
@@ -698,7 +700,10 @@ on its own. Do them in this order, in one sitting:
 6. **Clean up** once that passes: `sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
 
 If step 4 or 5 goes wrong, `sudo nixos-rebuild switch --rollback` brings the old images back, but
-not the old database schema: restore the backup from step 1 for that ([Restoring](#restoring)).
+not the old database schema, and the old module expects app data in the `rakazo_appdata` volume
+you removed in step 3. So a rollback is a restore: stop the stack, roll back, then restore the
+backup from step 1 ([Restoring](#restoring)), copying `appdata.tgz` into the volume's mountpoint
+(`docker volume inspect rakazo_appdata`) instead of `/var/lib/rakazo/appdata`.
 
 ## Troubleshooting
 
