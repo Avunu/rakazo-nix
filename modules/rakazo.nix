@@ -49,11 +49,6 @@ let
   };
   services = builtins.removeAttrs fullManifest [ "ignored" "topLevel" ];
 
-  secretsPath = if cfg.secretsFile == null then "${cfg.stateDir}/secrets.env" else cfg.secretsFile;
-  # Values that combine secrets (DATABASE_URL, built from the Postgres
-  # password) and the OpenRouter key can't be built in the store: rakazo-env
-  # derives them at start into this root-only runtime file.
-  derivedEnvFile = "/run/rakazo/derived.env";
   webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
 
   # Non-secret settings, in upstream's variable names. They reach the
@@ -81,38 +76,6 @@ let
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
   beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
   lifeos-bridge = pkgs.callPackage ../pkgs/lifeos-bridge { };
-
-  # Validates (and, when the module manages them, first generates) the
-  # secrets, then derives the values that combine secrets into a root-only
-  # runtime file: DATABASE_URL (from the Postgres password) and the
-  # OpenRouter key when `openrouterKeyFile` is set.
-  rakazo-env = pkgs.writeShellApplication {
-    name = "rakazo-env";
-    runtimeInputs = [
-      pkgs.coreutils
-      rakazo-secrets
-    ];
-    text = ''
-      rakazo-secrets ${
-        if cfg.secretsFile == null then "generate" else "validate"
-      } ${lib.escapeShellArg secretsPath}
-      ${lib.optionalString (cfg.openrouterKeyFile != null) ''
-        key=${lib.escapeShellArg cfg.openrouterKeyFile}
-        [ -s "$key" ] || { echo "rakazo: openrouterKeyFile $key is missing or empty" >&2; exit 1; }
-      ''}
-      value() { sed -n "s/^$1=//p" ${lib.escapeShellArg secretsPath} | tail -n 1; }
-      postgres_user=$(value POSTGRES_USER); postgres_user=''${postgres_user:-rakazo}
-      postgres_db=$(value POSTGRES_DB); postgres_db=''${postgres_db:-rakazo}
-      {
-        printf 'DATABASE_URL=postgres://%s:%s@postgres:5432/%s\n' \
-          "$postgres_user" "$(value POSTGRES_PASSWORD)" "$postgres_db"
-        ${lib.optionalString (cfg.openrouterKeyFile != null) ''
-          printf 'OPENROUTER_API_KEY=%s\n' "$(tr -d '\r\n' <"$key")"
-        ''}
-      } > ${lib.escapeShellArg derivedEnvFile}
-      chmod 600 ${lib.escapeShellArg derivedEnvFile}
-    '';
-  };
 
   # Makes sure the stack's networks exist with upstream's fixed subnets,
   # outside computer.network.pool. An existing network is reused only when
@@ -261,10 +224,10 @@ let
       images = cfg.images;
       lock = imageLock.images;
     };
-    secretsFile = secretsPath;
+    inherit (cfg) secretsFile;
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
     beeperBridgeUrl = if cfg.beeperBridge.enable then "http://127.0.0.1:${toString cfg.beeperBridge.port}" else "";
-    beeperBridgeKeyFile = cfg.beeperBridge.keyFile;
+    beeperBridgeKeyFile = if cfg.beeperBridge.keyFile == null then "" else cfg.beeperBridge.keyFile;
     beeperTokenFile = cfg.beeperBridge.tokenFile;
     beeperUrl = cfg.beeperBridge.beeperUrl;
     beeperDesktopService = cfg.beeperBridge.desktop.enable;
@@ -423,6 +386,11 @@ in
       Images are pinned by digest, not by tag: see the image lock
       (image-lock.json) and `services.rakazo.images.computer`.
     '')
+    (lib.mkRemovedOptionModule [ "services" "rakazo" "openrouterKeyFile" ] ''
+      Put OPENROUTER_API_KEY=<key> in the encrypted env file that
+      `services.rakazo.secretsFile` points at; every secret now comes from
+      that one file.
+    '')
   ];
 
   options.services.rakazo = {
@@ -441,9 +409,9 @@ in
       type = absolutePath;
       default = "/var/lib/rakazo";
       description = ''
-        Holds the generated secrets file and generated runtime files. The
-        database and app data live in Docker volumes (`rakazo_pgdata`,
-        `rakazo_appdata`), not here.
+        Holds the Beeper token `beeper-bridge-login` writes. Secrets come
+        from `secretsFile`; the database and app data live in Docker volumes
+        (`rakazo_pgdata`, `rakazo_appdata`), not here.
       '';
     };
 
@@ -535,28 +503,20 @@ in
     };
 
     secretsFile = mkOption {
-      type = types.nullOr absolutePath;
-      default = null;
-      example = "/run/secrets/rakazo.env";
+      type = absolutePath;
+      example = lib.literalExpression "config.age.secrets.rakazo-env.path";
       description = ''
-        An env file you manage (for example with sops-nix or agenix) holding
-        POSTGRES_PASSWORD, BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex),
-        SCREEN_PROXY_SECRET and SANDBOX_SUPERVISOR_TOKEN. It must be
-        root-owned and mode 600. The module only checks it.
+        The env file every secret comes from, decrypted at boot by agenix
+        (or sops-nix): POSTGRES_PASSWORD, BETTER_AUTH_SECRET, ENCRYPTION_KEY
+        (64 hex), SCREEN_PROXY_SECRET, SANDBOX_SUPERVISOR_TOKEN and
+        DATABASE_URL, plus any provider key such as OPENROUTER_API_KEY.
+        Write it once with `rakazo-secrets generate <file>`, then encrypt it.
+        It must be root-owned and not readable by group or others.
 
-        When null, the module creates `''${stateDir}/secrets.env` on first
-        start and fills in any missing secret, never changing one that is set.
-      '';
-    };
-
-    openrouterKeyFile = mkOption {
-      type = types.nullOr absolutePath;
-      default = null;
-      example = "/var/lib/rakazo/openrouter-key";
-      description = ''
-        File containing an OpenRouter API key, used as the deployment-wide
-        default model. It is read when the service starts, so it never enters
-        the Nix store. Keep it root-only.
+        The module never generates or derives anything: each container
+        checks the file with `rakazo-secrets validate` before it starts, and
+        refuses to start (changing nothing) if a secret is missing or
+        malformed.
       '';
     };
 
@@ -699,13 +659,14 @@ in
         '';
       };
       keyFile = mkOption {
-        type = absolutePath;
-        default = "${cfg.stateDir}/beeper-bridge.key";
-        defaultText = lib.literalExpression ''"''${config.services.rakazo.stateDir}/beeper-bridge.key"'';
+        type = types.nullOr absolutePath;
+        default = null;
+        example = lib.literalExpression "config.age.secrets.beeper-bridge-key.path";
         description = ''
-          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`.
-          Generated on first start, root-only; paste it into Rakazo's MCP
-          integration as the token.
+          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
+          a root-only file, decrypted by agenix (make one with
+          `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
+          integration as the token. Required with `enable`.
         '';
       };
       desktop = {
@@ -788,13 +749,14 @@ in
         description = "Port on 127.0.0.1 the bridge listens on.";
       };
       keyFile = mkOption {
-        type = absolutePath;
-        default = "${cfg.stateDir}/lifeos-bridge.key";
-        defaultText = lib.literalExpression ''"''${config.services.rakazo.stateDir}/lifeos-bridge.key"'';
+        type = types.nullOr absolutePath;
+        default = null;
+        example = lib.literalExpression "config.age.secrets.lifeos-bridge-key.path";
         description = ''
-          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`.
-          Generated on first start, root-only; paste it into Rakazo's MCP
-          integration as the token.
+          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
+          a root-only file, decrypted by agenix (make one with
+          `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
+          integration as the token. Required with `enable`.
         '';
       };
       cortexCommand = mkOption {
@@ -841,9 +803,7 @@ in
               own = lib.filterAttrs (_: v: v != null) entry.environment;
             in
             (lib.optionalAttrs entry.env_file settings) // own // lib.intersectAttrs own cfg.extraSettings;
-          environmentFiles =
-            [ secretsPath ]
-            ++ lib.optionals entry.env_file [ derivedEnvFile ];
+          environmentFiles = [ cfg.secretsFile ];
           volumes = entry.volumes;
           ports = entry.ports;
           # The supervisor finds the web container by these Compose labels and
@@ -913,7 +873,6 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [
         "rakazo-networks.service"
-        "rakazo-env.service"
         "rakazo-computer-image.service"
         "rakazo-images.service"
       ];
@@ -934,18 +893,6 @@ in
     };
 
     systemd.services = {
-      rakazo-env = {
-        description = "Validate or generate Rakazo's secrets and derive the runtime env";
-        wantedBy = [ "rakazo.target" ];
-        partOf = [ "rakazo.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          RuntimeDirectory = "rakazo";
-          ExecStart = "${rakazo-env}/bin/rakazo-env";
-        };
-      };
-
       rakazo-networks = {
         description = "Create or reuse Rakazo's fixed-subnet networks";
         wantedBy = [ "rakazo.target" ];
@@ -1005,7 +952,6 @@ in
           wantedBy = lib.mkForce [ "rakazo.target" ];
           partOf = [ "rakazo.target" ];
           requires = [
-            "rakazo-env.service"
             "rakazo-networks.service"
             "rakazo-images.service"
           ];
@@ -1015,16 +961,20 @@ in
           wants = [ "network-online.target" ];
           after = [
             "network-online.target"
-            "rakazo-env.service"
             "rakazo-networks.service"
             "rakazo-images.service"
           ]
           ++ lib.optionals (service == "supervisor") [ "rakazo-computer-image.service" ];
-        }
-        # Upstream's `data-init` chown, as the supervisor unit's preStart: bot
-        # homes must be writable before the supervisor starts.
-        // lib.optionalAttrs (service == "supervisor") {
-          preStart = "${appdataChown}/bin/rakazo-appdata-chown";
+          # A check, not a generator: a missing or malformed secret stops the
+          # container before oci-containers' own preStart removes the old one.
+          # The supervisor then runs upstream's `data-init` chown: bot homes
+          # must be writable before it starts.
+          preStart = lib.mkBefore (
+            lib.concatStringsSep "\n" (
+              [ "${rakazo-secrets}/bin/rakazo-secrets validate ${lib.escapeShellArg cfg.secretsFile}" ]
+              ++ lib.optional (service == "supervisor") "${appdataChown}/bin/rakazo-appdata-chown"
+            )
+          );
         }
         # A container whose dependents need it healthy (postgres, supervisor,
         # api) waits inside its own start job: the unit counts as started only
@@ -1063,27 +1013,10 @@ in
         };
       };
 
-      beeper-bridge-key = lib.mkIf cfg.beeperBridge.enable {
-        description = "Create the key Rakazo uses to reach the Beeper bridge";
-        unitConfig.ConditionPathExists = "!${cfg.beeperBridge.keyFile}";
-        serviceConfig = {
-          Type = "oneshot";
-          UMask = "0077";
-        };
-        script = ''
-          ${pkgs.coreutils}/bin/head -c 32 /dev/urandom | ${pkgs.coreutils}/bin/base64 -w0 \
-            | ${pkgs.coreutils}/bin/tr -d '=+/' >${lib.escapeShellArg cfg.beeperBridge.keyFile}
-        '';
-      };
-
       beeper-bridge = lib.mkIf cfg.beeperBridge.enable {
         description = "Read-only Beeper bridge for Rakazo bots";
         wantedBy = [ "multi-user.target" ];
-        requires = [ "beeper-bridge-key.service" ];
-        after = [
-          "beeper-bridge-key.service"
-          "network.target"
-        ];
+        after = [ "network.target" ];
         unitConfig = {
           ConditionPathExists = cfg.beeperBridge.tokenFile;
           StartLimitIntervalSec = 0;
@@ -1130,29 +1063,12 @@ in
         };
       };
 
-      lifeos-bridge-key = lib.mkIf cfg.lifeosBridge.enable {
-        description = "Create the key Rakazo uses to reach the LifeOS bridge";
-        unitConfig.ConditionPathExists = "!${cfg.lifeosBridge.keyFile}";
-        serviceConfig = {
-          Type = "oneshot";
-          UMask = "0077";
-        };
-        script = ''
-          ${pkgs.coreutils}/bin/head -c 32 /dev/urandom | ${pkgs.coreutils}/bin/base64 -w0 \
-            | ${pkgs.coreutils}/bin/tr -d '=+/' >${lib.escapeShellArg cfg.lifeosBridge.keyFile}
-        '';
-      };
-
       # Runs as the LifeOS user, since that's who can read the install, but
       # with their home read-only and the same sandbox as the Beeper bridge.
       lifeos-bridge = lib.mkIf cfg.lifeosBridge.enable {
         description = "Read-only LifeOS bridge for Rakazo bots";
         wantedBy = [ "multi-user.target" ];
-        requires = [ "lifeos-bridge-key.service" ];
-        after = [
-          "lifeos-bridge-key.service"
-          "network.target"
-        ];
+        after = [ "network.target" ];
         unitConfig.StartLimitIntervalSec = 0;
         environment = {
           BRIDGE_HOST = "127.0.0.1";
@@ -1316,10 +1232,28 @@ in
         '';
       }
       {
-        assertion =
-          cfg.openrouterKeyFile == null || !(lib.hasPrefix builtins.storeDir cfg.openrouterKeyFile);
-        message = "services.rakazo.openrouterKeyFile is in the Nix store, which every user can read.";
+        assertion = !(lib.hasPrefix builtins.storeDir cfg.secretsFile);
+        message = "services.rakazo.secretsFile is in the Nix store, which every user can read.";
       }
-    ];
+    ]
+    ++ lib.concatMap
+      (bridge: [
+        {
+          assertion = !cfg.${bridge}.enable || cfg.${bridge}.keyFile != null;
+          message = ''
+            services.rakazo.${bridge}.enable needs services.rakazo.${bridge}.keyFile:
+            a root-only key file, for example an agenix secret made with
+            `openssl rand -hex 32`. The module no longer generates one.
+          '';
+        }
+        {
+          assertion = cfg.${bridge}.keyFile == null || !(lib.hasPrefix builtins.storeDir cfg.${bridge}.keyFile);
+          message = "services.rakazo.${bridge}.keyFile is in the Nix store, which every user can read.";
+        }
+      ])
+      [
+        "beeperBridge"
+        "lifeosBridge"
+      ];
   };
 }

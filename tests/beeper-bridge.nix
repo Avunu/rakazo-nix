@@ -1,6 +1,6 @@
 # Runs the Beeper bridge unit, with all its sandboxing, against a fake Beeper
-# Desktop on the same VM: it waits for a token, generates its key, serves
-# only with that key, and stops for good on a token with more than `read`.
+# Desktop on the same VM: it waits for a token, serves only with the key
+# from its keyFile, and stops for good on a token with more than `read`.
 {
   testers,
   python3,
@@ -46,7 +46,10 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, ... }:
     {
-      imports = [ rakazoModule ];
+      imports = [
+        rakazoModule
+        ./test-secrets.nix
+      ];
       services.rakazo = {
         enable = true;
         beeperBridge.enable = true;
@@ -88,14 +91,14 @@ testers.runNixOSTest {
         machine.fail("systemctl is-active beeper-bridge.service")
         machine.fail("systemctl is-failed beeper-bridge.service")
 
-    with subtest("with a read token it starts and generates a root-only key"):
+    with subtest("with a read token it starts with the key from its keyFile"):
         machine.succeed("echo read >/run/fake-scope")
         machine.succeed("install -m 600 /dev/null /var/lib/rakazo/beeper-token && echo tok >/var/lib/rakazo/beeper-token")
         machine.succeed("systemctl start beeper-bridge.service")
         machine.wait_for_open_port(23380)
-        assert machine.succeed("stat -c %a:%U /var/lib/rakazo/beeper-bridge.key").strip() == "600:root"
-        key = machine.succeed("cat /var/lib/rakazo/beeper-bridge.key").strip()
-        assert len(key) >= 40, key
+        key = machine.succeed("cat /var/lib/rakazo-test-secrets/beeper-bridge.key").strip()
+        # The module makes no key of its own any more.
+        machine.fail("test -e /var/lib/rakazo/beeper-bridge.key")
 
     with subtest("it only answers with the key"):
         status, _ = call({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})

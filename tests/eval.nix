@@ -12,8 +12,10 @@
   imageLock ? builtins.fromJSON (builtins.readFile ../image-lock.json),
 }:
 let
-  evalHost =
-    extra:
+  secretsFile = "/run/agenix/rakazo.env";
+
+  evalHostWith =
+    base: extra:
     (nixpkgs.lib.nixosSystem {
       inherit system;
       modules = [
@@ -33,9 +35,12 @@ let
           };
           virtualisation.oci-containers.backend = "podman";
         }
+        base
         extra
       ];
     }).config;
+  # What agenix gives a real host.
+  evalHost = evalHostWith { services.rakazo.secretsFile = secretsFile; };
 
   evaluates = config: builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
 
@@ -57,7 +62,6 @@ let
   configured = evalHost {
     services.rakazo = {
       enable = true;
-      openrouterKeyFile = "/var/lib/rakazo/openrouter-key";
       computer.memory = "none";
       localModels = {
         models = [
@@ -109,6 +113,33 @@ let
   staleComposeFile = removedOption "composeFile";
   staleImageTag = removedOption "imageTag";
   staleComputerImageTag = removedOption "computerImageTag";
+  staleOpenrouterKeyFile = removedOption "openrouterKeyFile";
+
+  # Secrets come only from secretsFile; there is no generated fallback.
+  noSecretsFile = evalHostWith { } { services.rakazo.enable = true; };
+  # The bridges make no key of their own either.
+  bridgeWithoutKey = evalHost {
+    services.rakazo = {
+      enable = true;
+      beeperBridge.enable = true;
+      beeperBridge.keyFile = lib.mkForce null;
+    };
+  };
+  bridgesWithKeys = evalHost {
+    services.rakazo = {
+      enable = true;
+      beeperBridge = {
+        enable = true;
+        keyFile = "/run/agenix/beeper-bridge-key";
+      };
+      lifeosBridge = {
+        enable = true;
+        user = "alice";
+        keyFile = "/run/agenix/lifeos-bridge-key";
+      };
+    };
+    users.users.alice.isNormalUser = true;
+  };
 
   # The lock and the upstream pin must agree: here upstream is moved while
   # the lock still records the old commit.
@@ -199,7 +230,6 @@ let
         s: lib.elem "${s}.service" enabled.systemd.targets.rakazo.wants
       ) [
         "rakazo-networks"
-        "rakazo-env"
         "rakazo-computer-image"
       ]
     ))
@@ -240,14 +270,9 @@ let
       && has (envOf enabled "supervisor") "RAKAZO_COMPUTER_MEMORY" "1536m"
       && has (envOf enabled "supervisor") "DOCKER_SOCKET" "/var/run/docker.sock"
     ))
-    (expect "secrets reach containers only as environment files" (
-      let
-        s = toString enabled.services.rakazo.stateDir;
-      in
-      lib.elem "${s}/secrets.env" ((container enabled "postgres").environmentFiles)
-      && lib.elem "/run/rakazo/derived.env" ((container enabled "api").environmentFiles)
-      && lib.elem "/run/rakazo/derived.env" ((container enabled "worker").environmentFiles)
-      && !lib.elem "/run/rakazo/derived.env" ((container enabled "postgres").environmentFiles)
+    (expect "secrets reach containers only from secretsFile" (
+      lib.all (service: (container enabled service).environmentFiles == [ secretsFile ]) names
+      && lib.all (service: !((envOf enabled service) ? DATABASE_URL)) names
     ))
     (expect "ports stay loopback-only" (
       lib.elem "127.0.0.1:3100:3100" (container enabled "api").ports
@@ -262,18 +287,21 @@ let
         };
       }) "api").ports)
     ))
-    (expect "rakazo-env validates or generates the secrets, then derives the runtime env" (
-      let
-        script = builtins.readFile enabled.systemd.services.rakazo-env.serviceConfig.ExecStart;
-        configuredScript = builtins.readFile configured.systemd.services.rakazo-env.serviceConfig.ExecStart;
-      in
-      lib.hasInfix "rakazo-secrets generate" script
-      && lib.hasInfix "rakazo-secrets" configuredScript
-      && lib.hasInfix "/run/rakazo/derived.env" script
-      && lib.hasInfix "chmod 600" script
-      && lib.hasInfix "openrouter-key" configuredScript
-      && !lib.hasInfix "OPENROUTER" script
-      && enabled.systemd.services.rakazo-env.serviceConfig.RuntimeDirectory == "rakazo"
+    (expect "nothing generates or derives secrets at boot; each container validates them first" (
+      !(enabled.systemd.services ? rakazo-env)
+      && lib.all (
+        service:
+        lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled service).preStart
+      ) names
+    ))
+    (expect "secretsFile is required" (!(builtins.tryEval (evaluates noSecretsFile)).success))
+    (expect "the bridges read agenix keys and generate none" (
+      !(bridgesWithKeys.systemd.services ? beeper-bridge-key)
+      && !(bridgesWithKeys.systemd.services ? lifeos-bridge-key)
+      && lib.elem "bridge-key:/run/agenix/beeper-bridge-key" bridgesWithKeys.systemd.services.beeper-bridge.serviceConfig.LoadCredential
+      && lib.elem "bridge-key:/run/agenix/lifeos-bridge-key" bridgesWithKeys.systemd.services.lifeos-bridge.serviceConfig.LoadCredential
+      && evaluates bridgesWithKeys != ""
+      && lib.any (lib.hasInfix "beeperBridge.keyFile") (failedAssertions bridgeWithoutKey)
     ))
     (expect "rakazo-networks pins both fixed subnets and marks data internal" (
       let
@@ -294,13 +322,8 @@ let
         enabled.systemd.services.rakazo-computer-image.serviceConfig.ExecStart
       )
     ))
-    (expect "the appdata chown runs before the supervisor with the locked busybox" (
-      let
-        pre = builtins.readFile enabled.systemd.services."docker-rakazo-supervisor".preStart;
-      in
-      lib.hasInfix "chown -R 1000:1000 /data" pre
-      && lib.hasInfix "--pull never" pre
-      && lib.hasInfix "rakazo_appdata" pre
+    (expect "the appdata chown runs before the supervisor" (
+      lib.hasInfix "rakazo-appdata-chown" enabled.systemd.services."docker-rakazo-supervisor".preStart
     ))
     (expect "units that must be healthy wait inside their start job; web waits for the UI; worker starts at once" (
       lib.all (
@@ -347,6 +370,8 @@ let
       && mentions staleImageTag "services.rakazo.images"
       && mentions staleImageTag "image-lock"
       && mentions staleComputerImageTag "computerImageTag"
+      && mentions staleOpenrouterKeyFile "OPENROUTER_API_KEY"
+      && mentions staleOpenrouterKeyFile "secretsFile"
     ))
     (expect "a lock/upstream commit mismatch fails naming both commits" (
       lib.any (

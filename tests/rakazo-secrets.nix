@@ -9,18 +9,30 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   failed() { echo "FAILED: $*"; exit 1; }
   value() { sed -n "s/^$1=//p" "$2"; }
 
-  # First start: the file is created root-only with every secret.
+  # By hand, once: the file is created owner-only with every secret and the
+  # DATABASE_URL built from them, ready to encrypt.
   f=$PWD/state/secrets.env
   rakazo-secrets generate "$f"
   [ "$(stat -c %a "$f")" = 600 ] || failed "new file is mode $(stat -c %a "$f")"
   for key in $keys; do [ -n "$(value $key "$f")" ] || failed "$key not generated"; done
   [[ $(value ENCRYPTION_KEY "$f") =~ ^[0-9a-f]{64}$ ]] || failed "ENCRYPTION_KEY is not 64 hex"
   [ "$(for key in $keys; do value $key "$f"; done | sort -u | wc -l)" = 5 ] || failed "secrets are not independent"
+  [ "$(value DATABASE_URL "$f")" = "postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@postgres:5432/rakazo" ] ||
+    failed "DATABASE_URL is $(value DATABASE_URL "$f")"
 
-  # Later starts leave every byte alone.
+  # Running it again leaves every byte alone.
   cp "$f" before
   rakazo-secrets generate "$f"
   cmp -s before "$f" || failed "second generate changed the file"
+
+  # Moving a live host: an old file without DATABASE_URL keeps every value
+  # and gains only the URL, so ENCRYPTION_KEY and the password don't change.
+  grep -v '^DATABASE_URL=' before >"$f"
+  rakazo-secrets generate "$f"
+  for key in $keys; do
+    [ "$(value $key "$f")" = "$(value $key before)" ] || failed "$key changed when DATABASE_URL was added"
+  done
+  [ "$(value DATABASE_URL "$f")" = "$(value DATABASE_URL before)" ] || failed "DATABASE_URL not added"
 
   # Only a missing or empty key is filled in; the others stay as they were.
   grep -v '^SCREEN_PROXY_SECRET=' before >"$f"
@@ -51,17 +63,27 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   chmod 604 loose
   expect_refusal validate loose 'mode 604'
 
-  # Operator-supplied files are only checked.
-  grep -v '^ENCRYPTION_KEY=' before >supplied; chmod 600 supplied
+  # validate only checks: a refused file is left byte for byte.
+  grep -v '^ENCRYPTION_KEY=' before >supplied; chmod 600 supplied; cp supplied supplied.orig
   expect_refusal validate supplied 'ENCRYPTION_KEY is missing'
+  cmp -s supplied supplied.orig || failed "validate changed the file"
   { cat before; echo 'BETTER_AUTH_SECRET='; } >supplied
   expect_refusal validate supplied 'BETTER_AUTH_SECRET is missing or empty'
   { cat before; echo 'ENCRYPTION_KEY=short'; } >supplied
   expect_refusal validate supplied '64 hex'
   { cat before; echo 'POSTGRES_PASSWORD=p@ss'; } >supplied
   expect_refusal validate supplied 'DATABASE_URL'
+  grep -v '^DATABASE_URL=' before >supplied
+  expect_refusal validate supplied 'DATABASE_URL is missing'
+  # A changed password with a stale URL would lock the app out of Postgres.
+  { cat before; echo 'POSTGRES_PASSWORD=00ff00ff00ff00ff00ff00ff00ff00ff'; } >supplied
+  expect_refusal validate supplied 'DATABASE_URL .* does not match POSTGRES_PASSWORD'
   expect_refusal validate "$PWD/nope" 'does not exist'
   RAKAZO_SECRETS_OWNER=0 expect_refusal validate "$f" 'owned by uid'
+
+  # agenix hands out a symlink; the file it points at is what's checked.
+  ln -s "$f" link
+  rakazo-secrets validate link || failed "a symlink to a good file was refused"
 
   # Quoted values, as Compose env files allow, are accepted.
   sed -E 's/^([A-Z_]+)=(.*)$/\1="\2"/' before >quoted; chmod 600 quoted

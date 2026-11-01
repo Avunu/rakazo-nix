@@ -31,7 +31,10 @@ testers.runNixOSTest {
   nodes.host =
     { lib, nodes, ... }:
     {
-      imports = [ rakazoModule ];
+      imports = [
+        rakazoModule
+        ./test-secrets.nix
+      ];
       services.rakazo = {
         enable = true;
         # The stack never starts here, so tiny stand-ins keep the image

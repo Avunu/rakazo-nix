@@ -78,6 +78,7 @@ runCommand "rakazo-check-test"
       echo "$key=0123456789abcdef0123456789abcdef" >>secrets.env
     done
     echo "ENCRYPTION_KEY=$(printf '%064d' 7)" >>secrets.env
+    echo "DATABASE_URL=postgres://rakazo:0123456789abcdef0123456789abcdef@postgres:5432/rakazo" >>secrets.env
     mkdir -p backups/20260920T030000Z
 
     export RAKAZO_SECRETS_OWNER=$(id -u)

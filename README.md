@@ -19,7 +19,8 @@ on real Docker), one systemd unit each, all grouped under `rakazo.target`:
   file, `modules/manifest.nix`. `nix flake check` fails if the pinned upstream Compose file says
   something else, and `rakazo-update` refuses to move the pin to a commit that does.
 - **Secrets stay out of Nix.** Everything in your NixOS config ends up in `/nix/store`, which any
-  user can read. So secrets are generated on the machine, in a file only root can read.
+  user can read. So secrets live in your config *encrypted* (with agenix), and are decrypted at
+  boot into a file only root can read. The module never generates a secret itself.
 - **Loopback only.** The web UI is at <http://127.0.0.1:5173>. Nothing is reachable from the
   network unless you put it on your tailnet yourself (see
   [Reaching it from your tailnet](#reaching-it-from-your-tailnet)).
@@ -46,10 +47,11 @@ imports = [ inputs.rakazo-nixos.nixosModules.rakazo ];
 services.rakazo = {
   enable = true;
   dockerUsers = [ "alice" ]; # may run `docker` without sudo
+  secretsFile = config.age.secrets.rakazo-env.path; # see Secrets below
 };
 ```
 
-Rebuild (`sudo nixos-rebuild switch`), then run `rakazo-check`. Open <http://127.0.0.1:5173> and
+`secretsFile` is required, so set up [Secrets](#secrets) first. Rebuild (`sudo nixos-rebuild switch`), then run `rakazo-check`. Open <http://127.0.0.1:5173> and
 register. **The first person to register becomes the owner of the whole install**, so do that
 yourself, right away.
 
@@ -99,8 +101,9 @@ talks to Docker with the stack's powers.
 It runs these in order and stops at the first failure:
 
 1. **docker**: Docker is running and speaks API 1.45 or newer (not Podman).
-2. **secrets**: the secrets file exists, belongs to root, and is mode 600. With sudo, it also checks
-   that every secret is set.
+2. **secrets**: the decrypted secrets file exists, belongs to root, and nobody else can read it.
+   With sudo, it also runs `rakazo-secrets validate`: every secret is set and `DATABASE_URL` matches
+   the Postgres password.
 3. **stack**: `rakazo.target` is active; `postgres`, `supervisor`, `api`, `worker` and `web` are
    running and healthy; and no port is open beyond 127.0.0.1.
 4. **health**: the web UI answers, and the API's `/health` reports ok.
@@ -116,20 +119,107 @@ Each failure prints a `next:` line saying what to try.
 
 ## Secrets
 
-On first start the module creates `/var/lib/rakazo/secrets.env` (root only, mode 600) with five
-random values: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `SCREEN_PROXY_SECRET`
-and `SANDBOX_SUPERVISOR_TOKEN`. After that it never changes a value that's already there. It only
-fills in a missing one. The service refuses to start if the file is readable by anyone but root, or
-if a secret is missing or empty.
+Every secret comes from one env file, `services.rakazo.secretsFile`. You keep it in your NixOS
+config encrypted with [agenix](https://github.com/ryantm/agenix) (a tool that encrypts files to SSH
+keys and decrypts them at boot), the same way another-server does. It holds:
 
-> **Back up `ENCRYPTION_KEY` somewhere off this machine, such as a password manager.**
-> It encrypts the credentials Rakazo stores (API keys you connect, bot secrets). If it's lost, those
-> can't be decrypted, and the local backups below don't help because they sit on the same disk.
-> `sudo grep ENCRYPTION_KEY /var/lib/rakazo/secrets.env` shows it.
+| Variable | What it is |
+| --- | --- |
+| `POSTGRES_PASSWORD` | The database owner's password (hex, so it fits in a URL). |
+| `DATABASE_URL` | `postgres://rakazo:<POSTGRES_PASSWORD>@postgres:5432/rakazo`. Written out, because Nix can't build it without putting the password in the store. |
+| `BETTER_AUTH_SECRET`, `SCREEN_PROXY_SECRET`, `SANDBOX_SUPERVISOR_TOKEN` | Random keys for sign-in, the bot screen proxy and the supervisor. |
+| `ENCRYPTION_KEY` | 64 hex characters. Encrypts the credentials Rakazo stores. |
+| `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`, ... | Optional provider keys. (This replaces the old `openrouterKeyFile` option.) |
 
-To manage secrets yourself, for example with sops-nix or agenix (tools that keep encrypted secrets
-in your NixOS config and decrypt them at boot), point `secretsFile` at your file.
-The module then only checks it and never writes to it.
+The module never writes this file. Before each container starts, `rakazo-secrets validate` checks
+it: owned by root, not readable by group or others, every secret set, `ENCRYPTION_KEY` 64 hex,
+`DATABASE_URL` matching the password. If anything is wrong the container doesn't start, and the
+file is left exactly as it was. `journalctl -u docker-rakazo-api` says which secret is the problem.
+
+> **Never lose `ENCRYPTION_KEY`.** It encrypts the credentials Rakazo stores (API keys you connect,
+> bot secrets). A new key makes them unreadable. The encrypted `rakazo.env.age` in your config is
+> one copy; keep another off this machine, such as in a password manager.
+
+### Setting up agenix in `/etc/nixos`
+
+The decrypting key is this machine's SSH host key (`/etc/ssh/ssh_host_ed25519_key`), which is
+agenix's default. On a workstation that means nothing new to create or back up. (another-server uses
+`/etc/agenix/key` instead, because its key has to be shipped to a server built somewhere else.) Your
+own SSH key is a second recipient, so you can edit the secrets and re-encrypt them if the machine is
+ever reinstalled with a new host key.
+
+1. Add the input to `/etc/nixos/flake.nix`:
+
+   ```nix
+   agenix.url = "github:ryantm/agenix";
+   agenix.inputs.nixpkgs.follows = "nixpkgs";
+   ```
+
+2. Create `/etc/nixos/secrets/secrets.nix`, which says who can decrypt what:
+
+   ```nix
+   let
+     host = "ssh-ed25519 AAAA..."; # cat /etc/ssh/ssh_host_ed25519_key.pub
+     alice = "ssh-ed25519 AAAA..."; # cat ~/.ssh/id_ed25519.pub
+     both = [ host alice ];
+   in
+   {
+     "rakazo.env.age".publicKeys = both;
+     "beeper-bridge-key.age".publicKeys = both;
+   }
+   ```
+
+3. Write the env file and encrypt it. `rakazo-secrets generate` fills in every missing secret and
+   the `DATABASE_URL`, and never changes a value that's already there:
+
+   ```sh
+   cd /etc/nixos/secrets
+   # A brand-new install starts from an empty file. To move a running host, start from
+   # its current secrets instead (see the next section), so nothing changes.
+   nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env
+   EDITOR="cp $HOME/rakazo.env" nix run github:ryantm/agenix -- -e rakazo.env.age
+   shred -u ~/rakazo.env
+   # Bridge keys: any random string. Keep the old one if Rakazo already uses it.
+   openssl rand -hex 32 >~/bridge.key
+   EDITOR="cp $HOME/bridge.key" nix run github:ryantm/agenix -- -e beeper-bridge-key.age
+   shred -u ~/bridge.key
+   ```
+
+   Later, `nix run github:ryantm/agenix -- -e rakazo.env.age` opens the decrypted file in your
+   editor and re-encrypts it on save.
+
+4. Point the module at the decrypted files in `local.nix`:
+
+   ```nix
+   imports = [ inputs.agenix.nixosModules.default ];
+   age.secrets.rakazo-env.file = ./secrets/rakazo.env.age;
+   age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
+   services.rakazo = {
+     secretsFile = config.age.secrets.rakazo-env.path;
+     beeperBridge.keyFile = config.age.secrets.beeper-bridge-key.path;
+   };
+   ```
+
+   agenix decrypts each file to `/run/agenix/<name>`, root-only, while the system activates, so it's
+   there before any container starts.
+
+### Moving a running host to agenix
+
+The old module generated `/var/lib/rakazo/secrets.env` and the bridge keys on the machine. **Carry
+those exact values over.** A new `ENCRYPTION_KEY` makes stored credentials unreadable, and a new
+`POSTGRES_PASSWORD` doesn't match the password already inside the database.
+
+```sh
+sudo systemctl start rakazo-backup                              # a backup first
+sudo install -m 600 -o "$USER" /var/lib/rakazo/secrets.env ~/rakazo.env
+nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env   # adds only DATABASE_URL
+sudo install -m 600 -o "$USER" /var/lib/rakazo/beeper-bridge.key ~/bridge.key
+```
+
+If you used `openrouterKeyFile`, add its key as a line `OPENROUTER_API_KEY=<key>` to
+`~/rakazo.env`. Then encrypt both files as in step 3 (skipping the `generate` and `openssl` lines),
+do step 4, rebuild and run `sudo rakazo-check`. Once it passes, delete the old copies:
+`sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
 
 ## Options
 
@@ -148,12 +238,11 @@ All under `services.rakazo`:
 | `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
 | `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
 | `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
-| `openrouterKeyFile` | `null` | A file holding an OpenRouter key. It becomes every bot's default model. The file is read at start and never copied into the Nix store. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
 | `signups.enable` | `true` | Whether new users may sign up. |
 | `signups.allowlist` | `[ ]` | Emails or `@domain`s allowed to sign up. A non-empty list requires email verification, which needs SMTP, so leave it empty here. |
 | `extraSettings` | `{ }` | More non-secret upstream variables, such as `SANDBOX_IDLE_MS`. These land in the Nix store. |
-| `secretsFile` | `null` | Your own secrets file instead of the generated one. |
+| `secretsFile` | (required) | The decrypted env file with every secret, usually `config.age.secrets.<name>.path`. See [Secrets](#secrets). |
 | `startTimeout` | `300` | Seconds to wait for the stack to become healthy before the unit fails. |
 | `backup.enable` | `true` | Daily backups. |
 | `backup.dir` | `/var/backups/rakazo` | Where backups go. |
@@ -165,7 +254,8 @@ database once and ignores them after that. Change signups later in the admin set
 A computer limit set to `"none"` removes that limit.
 
 `composeFile`, `imageTag` and `computerImageTag` no longer exist. Setting one fails the build with
-a message pointing to `images` and the lock.
+a message pointing to `images` and the lock. `openrouterKeyFile` is gone too: put
+`OPENROUTER_API_KEY` in the secrets file.
 
 Example:
 
@@ -173,7 +263,7 @@ Example:
 services.rakazo = {
   enable = true;
   dockerUsers = [ "alice" ];
-  openrouterKeyFile = "/var/lib/rakazo/openrouter-key"; # sudo install -m 600 /dev/stdin /var/lib/rakazo/openrouter-key
+  secretsFile = config.age.secrets.rakazo-env.path; # OPENROUTER_API_KEY goes in this file too
   computer.memory = "1g";
 };
 ```
@@ -226,9 +316,14 @@ locks above are the real protection.
 
 Setup (Beeper Desktop must be running on this machine, with Remote Access **off**):
 
-1. In `/etc/nixos/local.nix`, turn it on and rebuild:
+1. Make a key for it as an agenix secret (see [Secrets](#setting-up-agenix-in-etcnixos), step 3),
+   then turn it on in `/etc/nixos/local.nix` and rebuild:
    ```nix
-   services.rakazo.beeperBridge.enable = true;
+   age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
+   services.rakazo.beeperBridge = {
+     enable = true;
+     keyFile = config.age.secrets.beeper-bridge-key.path;
+   };
    ```
 2. Get a read-only token. This prints a link. Open it, approve in Beeper, and the token is saved
    root-only:
@@ -242,7 +337,7 @@ Setup (Beeper Desktop must be running on this machine, with Remote Access **off*
    ```
 4. In Rakazo, go to **Integrations** and add an MCP server with URL
    `https://<machine>.<tailnet>.ts.net:8443/mcp`. For the token, paste the bridge key from
-   `sudo cat /var/lib/rakazo/beeper-bridge.key`. That key only opens the bridge. It's not your
+   `sudo cat /run/agenix/beeper-bridge-key`. That key only opens the bridge. It's not your
    Beeper token.
 
 The bridge is only as available as Beeper Desktop. Started from a launcher, Beeper dies when a
@@ -285,11 +380,15 @@ Everything it returns is sent to Rakazo's model provider. Trim `documents` to sh
 
 Setup:
 
-1. In `/etc/nixos/local.nix`, turn it on and rebuild:
+1. Make a key for it as an agenix secret `lifeos-bridge-key.age` (add it to `secrets.nix`, then
+   step 3 of [Secrets](#setting-up-agenix-in-etcnixos)). Turn it on in `/etc/nixos/local.nix` and
+   rebuild:
    ```nix
+   age.secrets.lifeos-bridge-key.file = ./secrets/lifeos-bridge-key.age;
    services.rakazo.lifeosBridge = {
      enable = true;
      user = "alice";
+     keyFile = config.age.secrets.lifeos-bridge-key.path;
    };
    ```
 2. Give it an HTTPS address on your tailnet:
@@ -298,7 +397,7 @@ Setup:
    ```
 3. In Rakazo, go to **Integrations** and add an MCP server with URL
    `https://<machine>.<tailnet>.ts.net:8444/mcp`. For the token, paste the key from
-   `sudo cat /var/lib/rakazo/lifeos-bridge.key`.
+   `sudo cat /run/agenix/lifeos-bridge-key`.
 
 `curl -H "authorization: Bearer <key>" http://127.0.0.1:23381/health` reports missing documents
 and how many memory records Cortex holds.
@@ -412,9 +511,9 @@ systemctl start rakazo.target
 rakazo-check
 ```
 
-On a new machine, put the old `secrets.env` back in `/var/lib/rakazo/` (root only, mode 600)
-**before** the first start. Without the old `ENCRYPTION_KEY`, the restored credentials can't be
-decrypted.
+On a new machine, use the same encrypted `rakazo.env.age` (re-encrypt it to the new host key with
+`nix run github:ryantm/agenix -- -r` after updating `secrets.nix`) **before** the first start.
+Without the old `ENCRYPTION_KEY`, the restored credentials can't be decrypted.
 
 ## Upgrading
 

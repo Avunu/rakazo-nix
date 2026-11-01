@@ -1,6 +1,6 @@
 # Boots the whole container stack on a VM with tiny stand-in images, so the
-# behaviour an operator sees — a target that comes up, secrets that are
-# generated once, volumes and networks that hold their shape, images only
+# behaviour an operator sees — a target that comes up, secrets read only
+# from secretsFile, volumes and networks that hold their shape, images only
 # ever loaded from the store — is tested without the multi-GB real images.
 # The VM has no registry access, so every start here also proves that
 # `pull = "never"` holds: nothing can come from a registry.
@@ -150,7 +150,10 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, ... }:
     {
-      imports = [ rakazoModule ];
+      imports = [
+        rakazoModule
+        ./test-secrets.nix
+      ];
       services.rakazo = {
         enable = true;
         images = {
@@ -176,7 +179,10 @@ testers.runNixOSTest {
   nodes.sick =
     { lib, ... }:
     {
-      imports = [ rakazoModule ];
+      imports = [
+        rakazoModule
+        ./test-secrets.nix
+      ];
       services.rakazo = {
         enable = true;
         startTimeout = 20;
@@ -196,13 +202,15 @@ testers.runNixOSTest {
     { nodes, ... }:
     let
       vmIp = nodes.machine.networking.primaryIPAddress;
+      secrets = nodes.machine.services.rakazo.secretsFile;
       computerRef = "${imageLock.images.computer.name}:${imageLock.images.computer.tag}";
     in
     ''
-      # Rebooting is part of the test (secrets must survive it), so the VM
+      # Rebooting is part of the test (the stack must come back), so the VM
       # must be allowed to reboot.
       machine.start(allow_reboot = True)
       import json
+      secrets = "${secrets}"
 
       machine.wait_for_unit("docker.service")
 
@@ -247,22 +255,35 @@ testers.runNixOSTest {
           restarts = int(machine.succeed("systemctl show -p NRestarts --value docker-rakazo-api"))
           assert restarts == 0, f"api restarted {restarts} times"
 
-      with subtest("secrets are generated once, derived env is root-only, no secret in the store"):
-          password = machine.succeed("sed -n 's/^POSTGRES_PASSWORD=//p' /var/lib/rakazo/secrets.env").strip()
-          assert password != "", "no POSTGRES_PASSWORD was generated"
-          machine.succeed("stat -c %a /run/rakazo/derived.env | grep -qx 600")
+      with subtest("secrets come only from secretsFile, and none is in the store"):
+          password = machine.succeed(f"sed -n 's/^POSTGRES_PASSWORD=//p' {secrets}").strip()
+          assert password != "", "the test secrets file has no POSTGRES_PASSWORD"
+          # The module derives nothing at boot any more.
+          machine.fail("test -e /run/rakazo/derived.env")
+          machine.fail("test -e /var/lib/rakazo/secrets.env")
+          machine.succeed(
+              f"docker exec rakazo-api sh -c 'test \"$DATABASE_URL\" = postgres://rakazo:{password}@postgres:5432/rakazo'"
+          )
           machine.fail(f"grep -rI {password} /nix/store")
+
+      with subtest("a bad secrets file stops a container and is left as it was"):
+          machine.succeed(f"cp -p {secrets} /tmp/secrets.good && sed -i '/^ENCRYPTION_KEY=/d' {secrets}")
+          machine.succeed(f"sha256sum {secrets} > /tmp/secrets.bad.sum")
+          machine.fail("systemctl restart docker-rakazo-worker.service")
+          journal = machine.succeed("journalctl -u docker-rakazo-worker -n 30 --no-pager")
+          assert "ENCRYPTION_KEY is missing" in journal, journal
+          machine.succeed("sha256sum -c /tmp/secrets.bad.sum")
+          machine.succeed(f"cp -p /tmp/secrets.good {secrets}")
+          machine.succeed("systemctl restart docker-rakazo-worker.service")
 
       with subtest("rakazo-backup writes a verified dump and appdata archive"):
           machine.succeed("systemctl start rakazo-backup.service")
           machine.succeed("ls -d /var/backups/rakazo/2* | wc -l | grep -qx 1")
           machine.succeed("cd /var/backups/rakazo/2* && sha256sum -c SHA256SUMS && grep -q PGDMP-standin rakazo.dump && tar -tzf appdata.tgz >/dev/null")
 
-      with subtest("a reboot keeps the secrets"):
+      with subtest("the stack comes back after a reboot"):
           machine.reboot()
           machine.wait_for_unit("rakazo.target")
-          assert machine.succeed("sed -n 's/^POSTGRES_PASSWORD=//p' /var/lib/rakazo/secrets.env").strip() == password, \
-              "the secrets changed across a reboot"
           machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
 
       with subtest("volumes survive a stop/start and the networks are fixed"):

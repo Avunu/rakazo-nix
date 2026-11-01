@@ -148,7 +148,7 @@ in
       BETTER_AUTH_URL = "http://127.0.0.1:${toString webPort}";
       WEB_ORIGIN = "http://127.0.0.1:${toString webPort}";
       API_URL = "http://127.0.0.1:${toString webPort}";
-      DATABASE_URL = null; # from rakazo-env's derived file
+      DATABASE_URL = null; # from the secrets file
     };
     volumes = [ "rakazo_appdata:/data" ];
     # Compose's order. Docker puts a container's service-name alias on the
@@ -192,7 +192,7 @@ in
     environment = appServiceEnvironment // {
       BETTER_AUTH_SECRET = "";
       SCREEN_PROXY_SECRET = "";
-      DATABASE_URL = null; # from rakazo-env's derived file
+      DATABASE_URL = null; # from the secrets file
     };
     volumes = [ "rakazo_appdata:/data" ];
     networks = [ "app" "data" ];

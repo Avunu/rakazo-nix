@@ -7,7 +7,7 @@
   rakazo-secrets,
   # What the module configured; each can be overridden with an environment
   # variable of the same meaning (see the top of the script).
-  secretsFile ? "/var/lib/rakazo/secrets.env",
+  secretsFile ? "/run/agenix/rakazo.env",
   webPort ? 5173,
   apiPort ? 3100,
   # JSON from pkgs/expected-images.nix: which image each container should
@@ -16,7 +16,7 @@
   backupDir ? "/var/backups/rakazo",
   # The Beeper bridge on loopback; empty means it's off and the check is skipped.
   beeperBridgeUrl ? "",
-  beeperBridgeKeyFile ? "/var/lib/rakazo/beeper-bridge.key",
+  beeperBridgeKeyFile ? "",
   beeperTokenFile ? "/var/lib/rakazo/beeper-token",
   beeperUrl ? "http://127.0.0.1:23373",
   # Whether the module runs Beeper Desktop as a user service, which changes
@@ -102,17 +102,17 @@ writeShellApplication {
       local problem uid perms
       if ! [ -e "$secrets" ]; then
         fail secrets "$secrets does not exist" \
-          "start the stack ('sudo systemctl start rakazo.target'); it creates the file on first start"
+          "check that agenix decrypted it ('systemctl status agenix' or the activation log) and that services.rakazo.secretsFile points at it"
       fi
       if [ -r "$secrets" ]; then
         problem=$(rakazo-secrets validate "$secrets" 2>&1 >/dev/null) ||
           fail secrets "''${problem#rakazo-secrets: }" \
-            "fix the file (it must be root-owned, mode 600, with every secret set), then 'sudo systemctl restart rakazo.target'"
+            "fix the encrypted file ('agenix -e rakazo.env.age'; 'rakazo-secrets generate' fills a copy), rebuild, then 'sudo systemctl restart rakazo.target'"
         ok secrets "$secrets is root-only with every secret set"
         return
       fi
       # Without root the keys can't be read, but owner and mode still can.
-      read -r uid perms < <(stat -c '%u %a' "$secrets")
+      read -r uid perms < <(stat -L -c '%u %a' "$secrets")
       if [ "$uid" != "$RAKAZO_SECRETS_OWNER" ] || (( (8#$perms & 8#077) != 0 )); then
         fail secrets "$secrets is owned by uid $uid with mode $perms; it must be root's, mode 600" \
           "sudo chown root:root $secrets && sudo chmod 600 $secrets"
