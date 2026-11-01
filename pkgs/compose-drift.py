@@ -69,25 +69,38 @@ def healthcheck(raw, overrides):
         text = " ".join(test[1:])
     else:
         text = " ".join(quote(a) for a in test[1:])
-    return {
+    out = {
         "test": interpolate(text, overrides),
         "interval": raw.get("interval"),
         "timeout": raw.get("timeout"),
         "retries": raw.get("retries"),
     }
+    if raw.get("start_period") is not None:
+        out["startPeriod"] = raw["start_period"]
+    return out
 
 
 def environment(raw, overrides):
+    """(environment, passthrough). A variable with no value, or one that
+    resolves to empty with upstream's defaults, is passthrough: it reaches the
+    container only when it's set. `${VAR:?}` is None: from the secrets file."""
     if isinstance(raw, list):
-        raw = dict(item.split("=", 1) for item in raw)
-    out = {}
+        raw = dict(item.split("=", 1) if "=" in item else (item, None) for item in raw)
+    out, passthrough = {}, []
     for key, value in (raw or {}).items():
-        value = "" if value is None else str(value)
+        if value is None:
+            passthrough.append(key)
+            continue
         try:
-            out[key] = interpolate(value, overrides)
+            value = interpolate(str(value), overrides)
         except Required:
             out[key] = None
-    return out
+            continue
+        if value == "":
+            passthrough.append(key)
+        else:
+            out[key] = value
+    return out, sorted(passthrough)
 
 
 def volumes(raw, declared, overrides):
@@ -133,13 +146,18 @@ def normalize(compose, manifest, refs, overrides):
             continue
         deps = {d: c["condition"] for d, c in (svc.get("depends_on") or {}).items()}
         networks = svc.get("networks") or []
+        env, passthrough = environment(svc.get("environment"), overrides)
         services[name] = {
             "image": image,
             "cmd": command(svc.get("command"), overrides),
             "user": svc.get("user"),
             "init": bool(svc.get("init", False)),
             "env_file": bool(svc.get("env_file")),
-            "environment": environment(svc.get("environment"), overrides),
+            "environment": env,
+            "passthrough": passthrough,
+            "workdir": svc.get("working_dir"),
+            "extraHosts": as_list(svc.get("extra_hosts")),
+            "restart": svc.get("restart"),
             "volumes": volumes(svc.get("volumes"), declared, overrides),
             "networks": list(networks),
             "ports": [interpolate(p, overrides) for p in as_list(svc.get("ports"))],
@@ -163,6 +181,10 @@ def normalize(compose, manifest, refs, overrides):
 
 MANIFEST_DEFAULTS = {
     "cmd": None,
+    "passthrough": [],
+    "workdir": None,
+    "extraHosts": [],
+    "restart": "unless-stopped",
     "user": None,
     "init": False,
     "env_file": False,

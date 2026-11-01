@@ -45,22 +45,23 @@ let
     computerMemory = cfg.computer.memory;
     computerCpus = toString cfg.computer.cpus;
     computerPidsLimit = toString cfg.computer.pidsLimit;
+    # Upstream's `auto` uses its own iptables ruleset when it finds one and
+    # otherwise falls back to open egress with a warning; `restricted`
+    # refuses computers without it. This module confines computers with its
+    # own nftables table instead (computer.network.isolate), which upstream
+    # can't see, so `open` is the honest setting.
+    computerEgress = "open";
     appTag = imageLock.images.app.tag;
   };
   services = builtins.removeAttrs fullManifest [ "ignored" "topLevel" ];
 
   webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
 
-  # Non-secret settings, in upstream's variable names. They reach the
-  # containers that upstream gave `env_file: .env` (api and worker); secrets
-  # never go here: this file is in the world-readable store.
+  # Non-secret settings, in upstream's variable names. Each reaches only the
+  # containers that read it (per the manifest); secrets never go here: this
+  # file is in the world-readable store.
   settings =
     {
-      RAKAZO_WEB_PORT = toString cfg.webPort;
-      RAKAZO_API_PORT = toString cfg.apiPort;
-      RAKAZO_COMPUTER_MEMORY = cfg.computer.memory;
-      RAKAZO_COMPUTER_CPUS = toString cfg.computer.cpus;
-      RAKAZO_COMPUTER_PIDS_LIMIT = toString cfg.computer.pidsLimit;
       SIGNUPS_ENABLED = lib.boolToString cfg.signups.enable;
       SIGNUP_ALLOWLIST = lib.concatStringsSep "," cfg.signups.allowlist;
     }
@@ -70,8 +71,38 @@ let
       RAKAZO_LOCAL_CONTEXT_WINDOW = toString cfg.localModels.contextWindow;
       RAKAZO_LOCAL_MAX_TOKENS = toString cfg.localModels.maxTokens;
       RAKAZO_LOCAL_VISION_MODELS = lib.concatStringsSep "," cfg.localModels.visionModels;
-    }
-    // cfg.extraSettings;
+    };
+
+  # What a container reads: its manifest variables, literal, secret or
+  # passthrough.
+  readsOf = entry: lib.attrNames entry.environment ++ entry.passthrough or [ ];
+
+  # Every variable the secrets file may hold. One file goes to every
+  # container, so each container gets these masked to empty unless upstream
+  # gives it the variable: only migrate sees the owner login, and nothing
+  # sees POSTGRES_APP_PASSWORD except through DATABASE_URL. Upstream's code
+  # treats an empty value like an unset one.
+  fileVariables = lib.unique (
+    [
+      "POSTGRES_PASSWORD"
+      "POSTGRES_APP_PASSWORD"
+      "DATABASE_URL"
+      "DATABASE_MIGRATION_URL"
+    ]
+    ++ lib.concatMap (
+      entry: lib.attrNames (lib.filterAttrs (_: v: v == null) entry.environment) ++ entry.passthrough or [ ]
+    ) (lib.attrValues services)
+  );
+
+  # extraSettings reach api and worker in full, as upstream's `.env` used
+  # to, and any other container only where it reads the variable.
+  appServices = [
+    "api"
+    "worker"
+  ];
+
+  # A Compose service with `restart: "no"` runs once and exits (migrate).
+  oneShot = entry: (entry.restart or "unless-stopped") == "no";
 
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
   beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
@@ -209,6 +240,8 @@ let
   # This replaces upstream's `data-init` chown; Postgres keeps its volume.
   hostVolumes = {
     rakazo_appdata = "${cfg.stateDir}/appdata";
+    # Recent builds' web assets, so open tabs keep loading after a deploy.
+    rakazo_webassets = "${cfg.stateDir}/webassets";
   };
   hostVolume =
     volume:
@@ -270,7 +303,7 @@ let
       usage: rakazo ps
              rakazo logs [-f] <service>
              rakazo exec <service> <command> [args...]
-      services: postgres supervisor api worker web
+      services: postgres supervisor migrate api worker web
       EOF
       }
       if [ "$(id -u)" -ne 0 ]; then
@@ -820,14 +853,19 @@ in
           autoStart = true;
           cmd = if entry.cmd == null then [ ] else entry.cmd;
           user = entry.user;
-          # extraSettings override a variable the manifest already sets (web's
-          # RAKAZO_HOST, api's BETTER_AUTH_URL), even in a container without
-          # env_file, but add nothing new there.
+          workdir = entry.workdir or null;
+          # Masked file variables, then the manifest's literals, then the
+          # settings this container reads, then extraSettings (which override
+          # a literal, such as web's RAKAZO_HOST or api's BETTER_AUTH_URL).
           environment =
             let
+              reads = readsOf entry;
+              readSet = lib.genAttrs reads (_: null);
+              masked = lib.genAttrs (lib.subtractLists reads fileVariables) (_: "");
               own = lib.filterAttrs (_: v: v != null) entry.environment;
+              extra = if lib.elem service appServices then cfg.extraSettings else lib.intersectAttrs readSet cfg.extraSettings;
             in
-            (lib.optionalAttrs entry.env_file settings) // own // lib.intersectAttrs own cfg.extraSettings;
+            masked // own // lib.intersectAttrs readSet settings // extra;
           environmentFiles = [ cfg.secretsFile ];
           volumes = map hostVolume entry.volumes;
           ports = entry.ports;
@@ -855,12 +893,16 @@ in
             # each network carries its own alias. The manifest uses Compose's
             # network names; the real networks are rakazo-networks' rakazo_<name>.
             ++ map (n: "--network=name=rakazo_${n},alias=${service}") entry.networks
-            ++ lib.optionals (entry.healthcheck != null) [
-              "--health-cmd=${entry.healthcheck.test}"
-              "--health-interval=${entry.healthcheck.interval}"
-              "--health-timeout=${entry.healthcheck.timeout}"
-              "--health-retries=${toString entry.healthcheck.retries}"
-            ];
+            ++ map (h: "--add-host=${h}") (entry.extraHosts or [ ])
+            ++ lib.optionals (entry.healthcheck != null) (
+              [
+                "--health-cmd=${entry.healthcheck.test}"
+                "--health-interval=${entry.healthcheck.interval}"
+                "--health-timeout=${entry.healthcheck.timeout}"
+                "--health-retries=${toString entry.healthcheck.retries}"
+              ]
+              ++ lib.optional (entry.healthcheck ? startPeriod) "--health-start-period=${entry.healthcheck.startPeriod}"
+            );
         };
       }
     ) services;
@@ -913,7 +955,12 @@ in
       # Keep every container running until the target is active. Restart= 
       #never restries a unit that failed on a depedency, so after a boot
       #where api crashed (no DNS yet), web and worker stayed down for good.
-      upholds = map (service: "docker-rakazo-${service}.service") (lib.attrNames services);
+      # A one-shot (migrate) isn't upheld: a failed migration must stay
+      # failed, not be retried blindly. api requires it, so a retried api
+      # still runs it first.
+      upholds = map (service: "docker-rakazo-${service}.service") (
+        lib.attrNames (lib.filterAttrs (_: e: !oneShot e) services)
+      );
     };
 
     systemd.services = {
@@ -992,17 +1039,28 @@ in
         # once Docker reports the container healthy. The web unit waits for
         # the UI to answer. startTimeout bounds the wait, and the unit fails
         # instead of hanging the switch.
-        // lib.optionalAttrs (service != "worker") {
-          serviceConfig = {
-            # oci-containers sets "0" (no timeout); the wait inside the start
-            # job must still be bounded, so override it.
-            TimeoutStartSec = lib.mkForce "${toString (cfg.startTimeout + 30)}s";
-            ExecStartPost =
-              if service == "web" then
-                "${waitWeb}/bin/rakazo-wait-web"
-              else
-                "${waitHealthy}/bin/rakazo-wait-healthy rakazo-${service}";
-          };
+        // {
+          serviceConfig =
+            {
+              # oci-containers sets "0" (no timeout); the wait inside the
+              # start job (or a migration) must still be bounded.
+              TimeoutStartSec = lib.mkForce "${toString (cfg.startTimeout + 30)}s";
+            }
+            // lib.optionalAttrs (service == "web") {
+              ExecStartPost = "${waitWeb}/bin/rakazo-wait-web";
+            }
+            // lib.optionalAttrs (services.${service}.healthcheck != null) {
+              ExecStartPost = "${waitHealthy}/bin/rakazo-wait-healthy rakazo-${service}";
+            }
+            # The one-shot runs to completion inside its start job: api,
+            # which requires it, starts only after it exited 0, and a failed
+            # migration fails api's start too. It runs again on every start of
+            # the stack, never on its own.
+            // lib.optionalAttrs (oneShot services.${service}) {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              Restart = lib.mkForce "no";
+            };
         };
       }) (lib.attrNames services)
     )

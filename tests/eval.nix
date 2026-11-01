@@ -164,6 +164,7 @@ let
   names = [
     "postgres"
     "supervisor"
+    "migrate"
     "api"
     "worker"
     "web"
@@ -224,6 +225,7 @@ let
         (container enabled s).imageFile == null
         && lib.elem "docker-rakazo-supervisor.service" (unit enabled s).after
       ) [
+        "migrate"
         "api"
         "worker"
         "web"
@@ -248,18 +250,20 @@ let
       let
         env = envOf enabled "api";
       in
-      has env "RAKAZO_WEB_PORT" "5173"
-      && has env "BETTER_AUTH_URL" "http://127.0.0.1:5173"
+      has env "BETTER_AUTH_URL" "http://127.0.0.1:5173"
       && has env "SIGNUPS_ENABLED" "true"
-      && has env "RAKAZO_COMPUTER_MEMORY" "1536m"
+      && has env "CONTENT_ENCRYPTION" "on"
+      && has env "SECRET_STORE" "encrypted"
       && !(env ? RAKAZO_LOCAL_MODELS)
+      # Settings reach only the containers that read them.
+      && (envOf enabled "web").SIGNUPS_ENABLED or "" == ""
 
     ))
     (expect "options reach the API environment" (
       let
         env = envOf configured "api";
       in
-      has env "RAKAZO_COMPUTER_MEMORY" "none"
+      has (envOf configured "supervisor") "RAKAZO_COMPUTER_MEMORY" "none"
       && has env "RAKAZO_LOCAL_MODELS" "qwen3:4b,qwen3-vl"
       && has env "RAKAZO_LOCAL_MODELS_URL" "http://192.168.1.10:11434/v1"
       && has env "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
@@ -270,11 +274,41 @@ let
       has (envOf configured "web") "RAKAZO_HOST" "host.tailnet.ts.net"
       && has (envOf configured "api") "BETTER_AUTH_URL" "https://host.tailnet.ts.net"
       && has (envOf configured "api") "SANDBOX_IDLE_MS" "300000"
-      && !((envOf configured "web") ? SANDBOX_IDLE_MS)
+      && (envOf configured "web").SANDBOX_IDLE_MS or "" == ""
     ))
     (expect "the worker never sees the auth or screen-proxy secrets" (
       has (envOf enabled "worker") "BETTER_AUTH_SECRET" ""
       && has (envOf enabled "worker") "SCREEN_PROXY_SECRET" ""
+    ))
+    (expect "only migrate gets the owner login; nobody gets a secret upstream doesn't give it" (
+      lib.all (s: has (envOf enabled s) "DATABASE_MIGRATION_URL" "") [ "postgres" "supervisor" "api" "worker" "web" ]
+      && !((envOf enabled "migrate") ? DATABASE_MIGRATION_URL)
+      && !((envOf enabled "api") ? DATABASE_URL)
+      && lib.all (s: has (envOf enabled s) "POSTGRES_APP_PASSWORD" "") names
+      && has (envOf enabled "api") "POSTGRES_PASSWORD" ""
+      && !((envOf enabled "postgres") ? POSTGRES_PASSWORD)
+      && !((envOf enabled "api") ? OPENROUTER_API_KEY)
+      && has (envOf enabled "web") "OPENROUTER_API_KEY" ""
+    ))
+    (expect "migrate is a one-shot that api requires and nothing upholds" (
+      (unit enabled "migrate").serviceConfig.Type == "oneshot"
+      && (unit enabled "migrate").serviceConfig.RemainAfterExit
+      && (unit enabled "migrate").serviceConfig.Restart == "no"
+      && lib.elem "docker-rakazo-migrate.service" (unit enabled "api").requires
+      && lib.elem "docker-rakazo-migrate.service" (unit enabled "api").after
+      && !(lib.elem "docker-rakazo-migrate.service" enabled.systemd.targets.rakazo.upholds)
+      && (container enabled "migrate").workdir == "/app/apps/api"
+    ))
+    (expect "upstream's new container options carry over" (
+      (container enabled "api").workdir == "/app/apps/api"
+      && (container enabled "worker").workdir == "/app/apps/worker"
+      && lib.elem "--add-host=host.docker.internal:host-gateway" (container enabled "api").extraOptions
+      && lib.elem "--health-start-period=2m" (container enabled "worker").extraOptions
+      && lib.elem "/var/lib/rakazo/webassets:/app/apps/web/asset-archive" (container enabled "web").volumes
+      && lib.elem "d /var/lib/rakazo/webassets 0700 1000 1000 -" enabled.systemd.tmpfiles.rules
+      # The module's own nftables table confines computers, which upstream's
+      # `auto` can't see.
+      && has (envOf enabled "supervisor") "SANDBOX_COMPUTER_EGRESS" "open"
     ))
     (expect "the supervisor asks for the locked computer image and limits" (
       has (envOf enabled "supervisor") "RAKAZO_COMPUTER_IMAGE" (imageRefOf "computer")
@@ -283,7 +317,7 @@ let
     ))
     (expect "secrets reach containers only from secretsFile" (
       lib.all (service: (container enabled service).environmentFiles == [ secretsFile ]) names
-      && lib.all (service: !((envOf enabled service) ? DATABASE_URL)) names
+      && lib.all (service: (envOf enabled service).DATABASE_URL or "" == "") names
     ))
     (expect "ports stay loopback-only" (
       lib.elem "127.0.0.1:3100:3100" (container enabled "api").ports
@@ -344,13 +378,13 @@ let
       && !(lib.hasInfix "chown" enabled.systemd.services."docker-rakazo-supervisor".preStart)
       && !(enabled.services.rakazo.images ? busybox)
     ))
-    (expect "units that must be healthy wait inside their start job; web waits for the UI; worker starts at once" (
+    (expect "every container with a health check waits inside its start job; web waits for the UI" (
       lib.all (
         s:
         let
           sc = enabled.systemd.services."docker-rakazo-${s}".serviceConfig;
         in
-        if s == "worker" then
+        if s == "migrate" then
           !(sc ? ExecStartPost)
         else if s == "web" then
           lib.hasInfix "127.0.0.1:5173/" (builtins.readFile sc.ExecStartPost)
@@ -361,12 +395,7 @@ let
         s:
         enabled.systemd.services."docker-rakazo-${s}".serviceConfig.TimeoutStartSec
         == "330s"
-      ) [
-        "postgres"
-        "supervisor"
-        "api"
-        "web"
-      ]
+      ) names
     ))
     (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
       enabled.virtualisation.docker.autoPrune.enable

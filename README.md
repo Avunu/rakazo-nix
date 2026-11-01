@@ -127,18 +127,28 @@ keys and decrypts them at boot), the same way another-server does. It holds:
 | Variable | What it is |
 | --- | --- |
 | `POSTGRES_PASSWORD` | The database owner's password (hex, so it fits in a URL). |
-| `DATABASE_URL` | `postgres://rakazo:<POSTGRES_PASSWORD>@postgres:5432/rakazo`. Written out, because Nix can't build it without putting the password in the store. |
+| `POSTGRES_APP_PASSWORD` | The password of `rakazo_app`, the app's own login. Row-level security applies to it, so code in the API or worker can't read another space's rows. |
+| `DATABASE_URL` | `postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@postgres:5432/rakazo`, the app's login. |
+| `DATABASE_MIGRATION_URL` | `postgres://rakazo:<POSTGRES_PASSWORD>@postgres:5432/rakazo`, the owner's login, which only the one-shot `migrate` container gets. |
 | `BETTER_AUTH_SECRET`, `SCREEN_PROXY_SECRET`, `SANDBOX_SUPERVISOR_TOKEN` | Random keys for sign-in, the bot screen proxy and the supervisor. |
 | `ENCRYPTION_KEY` | 64 hex characters. Encrypts the credentials Rakazo stores. |
 | `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`, ... | Optional provider keys. (This replaces the old `openrouterKeyFile` option.) |
 
+The two URLs are written out because Nix can't build them without putting a password in the store.
+`rakazo-secrets generate` writes them for you.
+
+**Each container gets only what upstream gives it.** The one file goes to every container, but any
+secret a container doesn't read is set to empty there. So only `migrate` sees the owner login,
+only `postgres` sees `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`.
+
 The module never writes this file. Before each container starts, `rakazo-secrets validate` checks
 it: owned by root, not readable by group or others, every secret set, `ENCRYPTION_KEY` 64 hex,
-`DATABASE_URL` matching the password. If anything is wrong the container doesn't start, and the
+both URLs matching their passwords, and the two passwords different. If anything is wrong the container doesn't start, and the
 file is left exactly as it was. `journalctl -u docker-rakazo-api` says which secret is the problem.
 
 > **Never lose `ENCRYPTION_KEY`.** It encrypts the credentials Rakazo stores (API keys you connect,
-> bot secrets). A new key makes them unreadable. The encrypted `rakazo.env.age` in your config is
+> bot secrets) and, with content encryption on (upstream's default), chat messages, memory and
+> uploaded files too. A new key makes them unreadable. The encrypted `rakazo.env.age` in your config is
 > one copy; keep another off this machine, such as in a password manager.
 
 ### Setting up agenix in `/etc/nixos`
@@ -213,7 +223,7 @@ those exact values over.** A new `ENCRYPTION_KEY` makes stored credentials unrea
 ```sh
 sudo systemctl start rakazo-backup                              # a backup first
 sudo install -m 600 -o "$USER" /var/lib/rakazo/secrets.env ~/rakazo.env
-nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env   # adds only DATABASE_URL
+nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env   # adds POSTGRES_APP_PASSWORD and the URLs
 sudo install -m 600 -o "$USER" /var/lib/rakazo/beeper-bridge.key ~/bridge.key
 ```
 
@@ -320,6 +330,11 @@ How it works:
 
 A bot's workaround won't get past this either. A forwarder inside the bot computer still sends its
 traffic from a pool address.
+
+Upstream has its own egress setting, `SANDBOX_COMPUTER_EGRESS`, whose default `auto` looks for an
+iptables ruleset from upstream's `restrict-computer-egress.sh`. This module confines computers with
+its own nftables table instead, which upstream can't see, so it sets `open`. The isolation above is
+what actually holds.
 
 **Once, after the first rebuild with isolation**, recreate the bot networks that already exist.
 They keep their old addresses until you do. Bot homes live in `/var/lib/rakazo/appdata`, so nothing
@@ -545,6 +560,9 @@ systemctl start rakazo.target
 rakazo-check
 ```
 
+The dump leaves out grants (`--no-privileges`). That's fine: starting the stack runs `migrate`
+first, which grants the `rakazo_app` login its access again before the API connects.
+
 On a new machine, use the same encrypted `rakazo.env.age` (re-encrypt it to the new host key with
 `nix run github:ryantm/agenix -- -r` after updating `secrets.nix`) **before** the first start.
 Without the old `ENCRYPTION_KEY`, the restored credentials can't be decrypted.
@@ -555,8 +573,8 @@ Upgrading is done in a checkout of this repo, not on `/etc/nixos`. Upstream publ
 each commit on main about 5 to 10 minutes after it merges, and a cancelled build never publishes
 any. `rakazo-update` only moves you to a commit whose images exist.
 
-1. **Back up first.** `sudo systemctl start rakazo-backup`. Database migrations run forward when the
-   API starts and are one-way: going back a generation restores the old images but *not* the old
+1. **Back up first.** `sudo systemctl start rakazo-backup`. Database migrations run forward in the
+   one-shot `migrate` container before the API starts, and are one-way: going back a generation restores the old images but *not* the old
    database schema, so the backup is your way back from a bad migration.
 2. **Run the update** in your checkout of this repo (it needs no root):
 
@@ -626,8 +644,14 @@ only in the store, one full tarball per image per generation.
 - **`live-restore` no longer keeps containers up across a Docker restart.** Each container's unit
   runs a foreground `docker run`. If `dockerd` restarts, that command exits and systemd starts the
   container again, so there is a short outage. Ordinary rebuilds rarely restart Docker.
-- **Start order follows health.** Postgres, the supervisor and the API each count as started only
-  once Docker reports them healthy, and the web unit only once the UI answers on loopback.
+- **Start order follows health.** Postgres, the supervisor, the API and the worker each count as
+  started only once Docker reports them healthy, and the web unit only once the UI answers on
+  loopback.
+- **Migrations run in their own container.** `docker-rakazo-migrate` is a one-shot: it applies
+  migrations as the owner, creates or updates the `rakazo_app` login and its grants, and exits. The
+  API requires it, so a failed migration stops the API from starting (read
+  `journalctl -u docker-rakazo-migrate`). It runs again on every start of the stack, and isn't
+  retried on its own.
   Everything is bounded by `startTimeout`; a container that turns unhealthy or runs out of time
   fails its unit instead of hanging the switch.
 

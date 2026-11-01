@@ -21,58 +21,78 @@ let
     echo ok > $out/srv/index.html
   '';
 
-  # Stands in for the real `node`, which the health checks call as
+  # Stands in for the real `node`. Health checks call it as
   # `node -e "fetch('<url>')..."`: fish out the URL and fetch it with wget,
   # whose non-zero exit on a non-200 matches the script's process.exit(1).
+  # api and worker start as `node … dist/index.js` in their own working
+  # directory, and the worker's health check runs `dist/health-check.js`.
   fakeNode = pkgs.writeShellScriptBin "node" ''
-    url=$(printf '%s\n' "$@" | sed -n "s/.*'\\(http[^']*\\)'.*/\\1/p" | head -n 1)
-    [ -n "$url" ] || { echo "node stand-in: no URL in the arguments" >&2; exit 1; }
-    exec ${busybox}/bin/wget -q -O /dev/null "$url"
+    case " $* " in
+      *" -e "*)
+        url=$(printf '%s\n' "$@" | sed -n "s/.*'\\(http[^']*\\)'.*/\\1/p" | head -n 1)
+        [ -n "$url" ] || { echo "node stand-in: no URL in the arguments" >&2; exit 1; }
+        exec ${busybox}/bin/wget -q -O /dev/null "$url"
+        ;;
+      *" dist/health-check.js "*) exit 0 ;;
+      *" dist/index.js "*) ;;
+      *) echo "node stand-in: unexpected arguments: $*" >&2; exit 1 ;;
+    esac
+    # Like the real app: without the app's own database login it exits, and
+    # the unit fails. The owner login is migrate's alone.
+    case ''${DATABASE_URL:-} in
+      postgres://rakazo_app:?*@postgres:5432/rakazo) ;;
+      *) echo "$PWD stand-in: DATABASE_URL is not the rakazo_app login" >&2; exit 1 ;;
+    esac
+    [ -z "''${DATABASE_MIGRATION_URL:-}" ] || { echo "$PWD stand-in: got the owner login" >&2; exit 1; }
+    ${busybox}/bin/nslookup postgres >/dev/null 2>&1 || {
+      echo "$PWD stand-in: cannot resolve postgres" >&2
+      exit 1
+    }
+    case $PWD in
+      /app/apps/api) exec ${busybox}/bin/httpd -f -p 3100 -h ${webroot}/srv ;;
+      /app/apps/worker) exec ${busybox}/bin/sh -c "while :; do sleep 3600; done" ;;
+      *) echo "node stand-in: dist/index.js in unknown directory $PWD" >&2; exit 1 ;;
+    esac
   '';
 
-  # The app services all start through `pnpm --filter <name> <verb>`, so the
-  # stand-in reads that instead of Rakazo's real code.
+  # web starts as `node_modules/.bin/vite preview … --port 5173` in
+  # /app/apps/web.
+  fakeVite = pkgs.runCommand "standin-vite" { } ''
+    mkdir -p $out/app/apps/web/node_modules/.bin
+    cat > $out/app/apps/web/node_modules/.bin/vite <<'EOF'
+    #!/bin/sh
+    port=5173; prev=""
+    for a in "$@"; do [ "$prev" = --port ] && port=$a; prev=$a; done
+    exec httpd -f -p "$port" -h ${webroot}/srv
+    EOF
+    chmod +x $out/app/apps/web/node_modules/.bin/vite
+  '';
+
+  # The supervisor starts as `pnpm --filter @rakazo/sandbox-supervisor start`
+  # and migrate as `pnpm db:deploy` in /app/apps/api.
   fakePnpm = pkgs.writeShellScriptBin "pnpm" ''
-    filter=""; verb=""; port=""; prev=""
-    for a in "$@"; do
-      case ''${prev:-} in
-        --filter) filter=$a; prev=""; continue ;;
-        --host) prev=""; continue ;;
-        --port) port=$a; prev=""; continue ;;
-      esac
-      case $a in
-        --filter | --host | --port) prev=$a; continue ;;
-        start | preview | exec) verb=$a ;;
-      esac
-    done
-    case ''${verb:-} in
-      exec)
-        # `pnpm --filter @rakazo/db exec prisma migrate deploy`: pretend the
-        # database schema is already there.
-        exit 0
+    case "$*" in
+      "--filter @rakazo/sandbox-supervisor start")
+        exec ${busybox}/bin/httpd -f -p 7091 -h ${webroot}/srv
         ;;
-      start)
-        case $filter in
-          "@rakazo/sandbox-supervisor") exec ${busybox}/bin/httpd -f -p 7091 -h ${webroot}/srv ;;
-          "@rakazo/api")
-            # Like the real API: without a working database connection it
-            # exits, and the unit fails.
-            [ -n "''${DATABASE_URL:-}" ] || {
-              echo "api stand-in: DATABASE_URL is not set" >&2
-              exit 1
-            }
-            ${busybox}/bin/nslookup postgres >/dev/null 2>&1 || {
-              echo "api stand-in: cannot resolve postgres" >&2
-              exit 1
-            }
-            exec ${busybox}/bin/httpd -f -p 3100 -h ${webroot}/srv
-            ;;
-          "@rakazo/worker") exec ${busybox}/bin/sh -c "while :; do sleep 3600; done" ;;
-          *) echo "pnpm stand-in: unknown filter $filter" >&2; exit 1 ;;
+      "db:deploy")
+        [ "$PWD" = /app/apps/api ] || { echo "migrate stand-in: run in $PWD" >&2; exit 1; }
+        case ''${DATABASE_MIGRATION_URL:-} in
+          postgres://rakazo:?*@postgres:5432/rakazo) ;;
+          *) echo "migrate stand-in: no owner login" >&2; exit 1 ;;
         esac
+        case ''${DATABASE_URL:-} in
+          postgres://rakazo_app:?*@postgres:5432/rakazo) ;;
+          *) echo "migrate stand-in: no rakazo_app login to create" >&2; exit 1 ;;
+        esac
+        ${busybox}/bin/nslookup postgres >/dev/null 2>&1 || { echo "migrate stand-in: cannot resolve postgres" >&2; exit 1; }
+        if [ -e /fail-migration ]; then
+          echo "migrate stand-in: migration failed" >&2
+          exit 1
+        fi
+        echo "migrate stand-in: applied"
         ;;
-      preview) exec ${busybox}/bin/httpd -f -p ''${port:-5173} -h ${webroot}/srv ;;
-      *) echo "pnpm stand-in: no verb in the arguments" >&2; exit 1 ;;
+      *) echo "pnpm stand-in: unexpected arguments: $*" >&2; exit 1 ;;
     esac
   '';
 
@@ -134,8 +154,12 @@ let
     fakeNode
     fakePnpm
     fakeBash
+    fakeVite
     webroot
   ];
+
+  # The same app stand-in, but its migration fails.
+  failMarker = pkgs.runCommand "standin-fail-migration" { } "mkdir $out; touch $out/fail-migration";
 
   # Docker refuses to start a container with `-u root` when the image has no
   # /etc/passwd to resolve the name, so the stand-in carries one entry.
@@ -167,6 +191,13 @@ testers.runNixOSTest {
       specialisation."app-setting" = {
         inheritParentConfig = true;
         configuration.services.rakazo.extraSettings.SANDBOX_IDLE_MS = "300000";
+      };
+      # An app image whose migration fails: api must not start on it.
+      specialisation."bad-migration" = {
+        inheritParentConfig = true;
+        configuration.services.rakazo.images.app = lib.mkForce (
+          standin "app" (commonRoot ++ [ rootPasswd failMarker ]) sleepCmd
+        );
       };
       virtualisation.memorySize = 2048;
     };
@@ -229,6 +260,27 @@ testers.runNixOSTest {
           ]:
               machine.succeed(f"docker exec rakazo-{src} nslookup {dst}")
 
+      with subtest("migrate ran once, as the owner, and exited before api started"):
+          assert machine.succeed("systemctl show -p ActiveState --value docker-rakazo-migrate").strip() == "active"
+          assert machine.succeed("systemctl show -p SubState --value docker-rakazo-migrate").strip() == "exited"
+          runs = machine.succeed("journalctl -b -u docker-rakazo-migrate -o cat | grep -c 'migrate stand-in: applied'").strip()
+          assert runs == "1", f"migrate ran {runs} times"
+          migrated = machine.succeed("systemctl show -p ExecMainExitTimestampMonotonic --value docker-rakazo-migrate").strip()
+          api_at = machine.succeed("systemctl show -p ExecMainStartTimestampMonotonic --value docker-rakazo-api").strip()
+          assert int(api_at) >= int(migrated), "api started before migrate finished"
+
+      with subtest("each container gets only the secrets upstream gives it"):
+          def env(name):
+              out = machine.succeed(f"docker inspect -f '{{{{json .Config.Env}}}}' rakazo-{name}")
+              return dict(e.split("=", 1) for e in json.loads(out))
+          for name in ["api", "worker", "web", "supervisor", "postgres"]:
+              assert env(name).get("DATABASE_MIGRATION_URL", "") == "", f"{name} has the owner login"
+              assert env(name).get("POSTGRES_APP_PASSWORD", "") == "", f"{name} has POSTGRES_APP_PASSWORD"
+          assert env("api")["DATABASE_URL"].startswith("postgres://rakazo_app:")
+          assert env("api")["BETTER_AUTH_SECRET"] != "" and env("worker").get("BETTER_AUTH_SECRET", "") == ""
+          assert env("postgres")["POSTGRES_PASSWORD"] != "" and env("api").get("POSTGRES_PASSWORD", "") == ""
+          assert env("web")["SCREEN_PROXY_SECRET"] != "" and env("worker").get("SCREEN_PROXY_SECRET", "") == ""
+
       with subtest("api starts only after postgres is healthy, with no api restarts"):
           # The postgres stand-in needs a few health-check rounds before it
           # accepts connections; the api unit may not start (or restart)
@@ -256,9 +308,11 @@ testers.runNixOSTest {
           # The module derives nothing at boot any more.
           machine.fail("test -e /run/rakazo/derived.env")
           machine.fail("test -e /var/lib/rakazo/secrets.env")
+          app_password = machine.succeed(f"sed -n 's/^POSTGRES_APP_PASSWORD=//p' {secrets}").strip()
           machine.succeed(
-              f"docker exec rakazo-api sh -c 'test \"$DATABASE_URL\" = postgres://rakazo:{password}@postgres:5432/rakazo'"
+              f"docker exec rakazo-api sh -c 'test \"$DATABASE_URL\" = postgres://rakazo_app:{app_password}@postgres:5432/rakazo'"
           )
+          machine.fail(f"grep -rI {app_password} /nix/store")
           machine.fail(f"grep -rI {password} /nix/store")
 
       with subtest("a bad secrets file stops a container and is left as it was"):
@@ -412,6 +466,26 @@ testers.runNixOSTest {
           journal = machine.succeed("journalctl -u docker-rakazo-supervisor -n 20 --no-pager")
           assert "still in the Docker volume rakazo_appdata" in journal, journal
           machine.succeed("docker volume rm rakazo_appdata && rmdir /var/lib/rakazo/appdata && mv /var/lib/rakazo/appdata.real /var/lib/rakazo/appdata")
+
+      with subtest("a failed migration keeps api from starting"):
+          # The subtest before this one leaves the stack stopped.
+          # An earlier subtest switched to app-setting, so start from the base
+          # system's path. The switch itself fails (migrate does), hence `|| true`.
+          bad = "${nodes.machine.system.build.toplevel}/specialisation/bad-migration/bin/switch-to-configuration"
+          machine.succeed(f"test -x {bad}")
+          machine.succeed(f"{bad} test || true")
+          machine.execute("systemctl start rakazo.target")
+          machine.wait_until_succeeds(
+              "systemctl show -p ActiveState --value docker-rakazo-migrate | grep -qx failed"
+          )
+          machine.fail("systemctl is-active docker-rakazo-api")
+          machine.fail("curl -m 5 -f http://127.0.0.1:3100/health")
+          journal = machine.succeed("journalctl -u docker-rakazo-migrate -n 20 --no-pager")
+          assert "migration failed" in journal, journal
+          machine.succeed("${nodes.machine.system.build.toplevel}/bin/switch-to-configuration test")
+          machine.execute("systemctl start rakazo.target")
+          machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
+          assert machine.succeed("systemctl show -p SubState --value docker-rakazo-migrate").strip() == "exited"
 
       # The second VM: postgres never becomes healthy, so its unit must fail
       # within startTimeout (set to 20s on that node) and rakazo.target must

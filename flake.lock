@@ -19,11 +19,11 @@
     "rakazo": {
       "flake": false,
       "locked": {
-        "lastModified": 1791341182,
-        "narHash": "sha256-FlAI2FWH7DZUGi/7I+Pziyb/LNpBxIPaYBGnZDeJ7Bw=",
+        "lastModified": 1793494349,
+        "narHash": "sha256-Jo4YQAC1PGgETeZ7QDpknUJQ/UbzS8p5iF1/0n/4tp0=",
         "owner": "elie222",
         "repo": "rakazo",
-        "rev": "066af24da782cb835bb90b2274f553839b34edf3",
+        "rev": "5636383d4356740a023a07a48823e93e5165f91e",
         "type": "github"
       },
       "original": {
