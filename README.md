@@ -655,6 +655,51 @@ only in the store, one full tarball per image per generation.
   Everything is bounded by `startTimeout`; a container that turns unhealthy or runs out of time
   fails its unit instead of hanging the switch.
 
+## What runs at boot
+
+The rule (from code review): **config describes the state; scripts are only for things a person
+runs, or for checking live state.** Secrets come from agenix, folders and owners from
+`systemd.tmpfiles`, images from oci-containers' `imageFile`. These are the only scripts left that run
+on their own, and why each is allowed:
+
+| Script | When | Why it's allowed |
+| --- | --- | --- |
+| `rakazo-secrets validate` | before each container starts | Checks only: fails and changes nothing. |
+| `rakazo-appdata-moved` | before the supervisor starts | Checks only: refuses to start while app data is still in the old Docker volume. |
+| `rakazo-wait-healthy`, `rakazo-wait-web` | after a container starts | Checks only. Docker can't tell systemd "healthy" (Podman's `--sdnotify=healthy` can), so the unit waits for it. |
+| `rakazo-ready` | when `rakazo.target` starts | Checks only: every container's unit is active. |
+| `rakazo-networks` | before the stack | **Exception.** NixOS has no option for Docker networks. Creates `rakazo_app`/`rakazo_data` if missing, reuses them if they match, and fails (changing nothing) if one has the wrong subnet. |
+| `rakazo-computer-image` | before the supervisor, and after every `docker-prune` | **Exception.** The supervisor starts bot computers itself; they aren't oci-containers, so no `imageFile` loads their image. |
+| `rakazo-computer-firewall` (`nft -f`) | before Docker | Loads a ruleset file from the store, the way NixOS's own `networking.nftables` does. |
+| `rakazo-backup` | daily timer | A tool a person would otherwise run; it only reads the stack. |
+| `meeting-transcribe` (meetings module) | when a recording lands | A job that does work on files, not a builder of system state. |
+
+`rakazo`, `rakazo-check`, `rakazo-update`, `rakazo-secrets generate` and `beeper-bridge-login` are
+tools you run by hand. `docker-rakazo-migrate` runs upstream's own migration command, as a
+container like the others.
+
+## Moving workstation-01 to this version
+
+This version needs three one-time steps on a running host, and they land together: until
+`secretsFile` is set, the host's config doesn't evaluate, so the hourly upgrade can't switch to it
+on its own. Do them in this order, in one sitting:
+
+1. **Back up**: `sudo systemctl start rakazo-backup`. The new `migrate` container changes the
+   database (it adds the `rakazo_app` login), and migrations are one-way.
+2. **Secrets**: [Moving a running host to agenix](#moving-a-running-host-to-agenix), up to and
+   including the `local.nix` lines. Don't rebuild yet.
+3. **App data**: stop the stack and move the data, as in
+   [Moving app data to a host folder](#moving-app-data-to-a-host-folder) (skip its backup line;
+   you just took one).
+4. **Rebuild**: `sudo nixos-rebuild switch --flake /etc/nixos`. The build downloads the new
+   images first; if it fails, nothing running changes.
+5. **Check**: `sudo rakazo-check`, then open the UI and ask your bots something.
+   `journalctl -u docker-rakazo-migrate` shows the migration ran.
+6. **Clean up** once that passes: `sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
+
+If step 4 or 5 goes wrong, `sudo nixos-rebuild switch --rollback` brings the old images back, but
+not the old database schema: restore the backup from step 1 for that ([Restoring](#restoring)).
+
 ## Troubleshooting
 
 - **`rakazo-check` says the socket is Podman's.** The module isn't enabled, or something turned

@@ -108,6 +108,8 @@ let
   beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
   lifeos-bridge = pkgs.callPackage ../pkgs/lifeos-bridge { };
 
+  # A recorded exception to "no boot scripts" (README: What runs at boot):
+  # NixOS has no option for Docker networks.
   # Makes sure the stack's networks exist with upstream's fixed subnets,
   # outside computer.network.pool. An existing network is reused only when
   # its subnet and internal flag match; otherwise it fails with a message,
