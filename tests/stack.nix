@@ -160,9 +160,6 @@ testers.runNixOSTest {
           app = standin "app" (commonRoot ++ [ rootPasswd ]) sleepCmd;
           computer = standin "computer" commonRoot sleepCmd;
           postgres = standin "postgres" (commonRoot ++ [ slowPgIsready fakePgDump fakePgRestore ]) sleepCmd;
-          busybox = standin "busybox" [ busybox ] [
-            "sh"
-          ];
         };
       };
       # Only the api and worker containers read extraSettings, so switching to
@@ -190,9 +187,6 @@ testers.runNixOSTest {
           app = standin "app" (commonRoot ++ [ rootPasswd ]) sleepCmd;
           computer = standin "computer" commonRoot sleepCmd;
           postgres = standin "postgres" (commonRoot ++ [ brokenPgIsready ]) sleepCmd;
-          busybox = standin "busybox" [ busybox ] [
-            "sh"
-          ];
         };
       };
       virtualisation.memorySize = 2048;
@@ -277,10 +271,35 @@ testers.runNixOSTest {
           machine.succeed(f"cp -p /tmp/secrets.good {secrets}")
           machine.succeed("systemctl restart docker-rakazo-worker.service")
 
+      with subtest("app data is a config-owned host folder, and each bot sees only its own home"):
+          # No Docker volume and no chown container any more: tmpfiles owns it.
+          machine.fail("docker volume inspect rakazo_appdata")
+          assert machine.succeed("stat -c %u:%g:%a /var/lib/rakazo/appdata").strip() == "1000:1000:700"
+          # /data is a bind mount in every app container. That's what makes
+          # upstream's supervisor bind each bot's homes/<id> (computerHomeStorage).
+          for name in ["supervisor", "api", "worker"]:
+              mount = machine.succeed(
+                  f"docker inspect -f '{{{{range .Mounts}}}}{{{{if eq .Destination \"/data\"}}}}{{{{.Type}}}}:{{{{.Source}}}}{{{{end}}}}{{{{end}}}}' rakazo-{name}"
+              ).strip()
+              assert mount == "bind:/var/lib/rakazo/appdata", f"{name} mounts /data as {mount}"
+          # The API makes bot homes as uid 1000; the supervisor then starts
+          # each computer with only that home bound, as uid 1000.
+          machine.succeed("docker exec -u 1000:1000 rakazo-api sh -c 'mkdir -p /data/homes/a /data/homes/b'")
+          bot = "docker run --rm --network none -u 1000:1000 -v /var/lib/rakazo/appdata/homes/{0}:/home/rakazo ${computerRef} sh -c '{1}'"
+          machine.succeed(bot.format("a", "echo from-a > /home/rakazo/note"))
+          machine.succeed(bot.format("b", "echo from-b > /home/rakazo/note"))
+          assert machine.succeed(bot.format("a", "cat /home/rakazo/note; ls /home/rakazo")).split() == ["from-a", "note"]
+          assert machine.succeed(bot.format("b", "cat /home/rakazo/note; ls /home/rakazo")).split() == ["from-b", "note"]
+          # A file a bot left with another owner is fixed on the next switch,
+          # as the old `chown -R` did.
+          machine.succeed("chown 0:0 /var/lib/rakazo/appdata/homes/a/note")
+          machine.succeed("systemd-tmpfiles --create")
+          assert machine.succeed("stat -c %u /var/lib/rakazo/appdata/homes/a/note").strip() == "1000"
+
       with subtest("rakazo-backup writes a verified dump and appdata archive"):
           machine.succeed("systemctl start rakazo-backup.service")
           machine.succeed("ls -d /var/backups/rakazo/2* | wc -l | grep -qx 1")
-          machine.succeed("cd /var/backups/rakazo/2* && sha256sum -c SHA256SUMS && grep -q PGDMP-standin rakazo.dump && tar -tzf appdata.tgz >/dev/null")
+          machine.succeed("cd /var/backups/rakazo/2* && sha256sum -c SHA256SUMS && grep -q PGDMP-standin rakazo.dump && tar -tzf appdata.tgz >/tmp/appdata.list && grep -q homes/a/note /tmp/appdata.list")
 
       with subtest("the stack comes back after a reboot"):
           machine.reboot()
@@ -289,12 +308,10 @@ testers.runNixOSTest {
 
       with subtest("volumes survive a stop/start and the networks are fixed"):
           machine.succeed("docker exec rakazo-postgres sh -c 'echo db-marker > /var/lib/postgresql/data/marker'")
-          machine.succeed(
-              "docker run --rm -v rakazo_appdata:/data busybox:1 sh -c 'echo app-marker > /data/marker'"
-          )
+          machine.succeed("docker exec -u 1000:1000 rakazo-api sh -c 'echo app-marker > /data/marker'")
           machine.execute("systemctl stop rakazo.target")
           machine.succeed("docker volume inspect rakazo_pgdata")
-          machine.succeed("docker volume inspect rakazo_appdata")
+          machine.succeed("test \"$(cat /var/lib/rakazo/appdata/marker)\" = app-marker")
           subnet = machine.succeed(
               "docker network inspect rakazo_app -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}'"
           ).strip()
@@ -305,9 +322,7 @@ testers.runNixOSTest {
           machine.wait_until_succeeds(
               "docker exec rakazo-postgres sh -c 'test \"$(cat /var/lib/postgresql/data/marker)\" = db-marker'"
           )
-          machine.succeed(
-              "docker run --rm -v rakazo_appdata:/data busybox:1 sh -c 'test \"$(cat /data/marker)\" = app-marker'"
-          )
+          machine.wait_until_succeeds("docker exec -u 1000:1000 rakazo-api sh -c 'test \"$(cat /data/marker)\" = app-marker'")
 
       with subtest("a Compose-made rakazo_app with the right subnet is reused"):
           machine.execute("systemctl stop rakazo.target")
@@ -351,8 +366,12 @@ testers.runNixOSTest {
           machine.wait_until_succeeds("curl -f http://127.0.0.1:5173/")
           # The app image is shared by four containers; only the supervisor
           # loads it, so loads never race over the same layers.
+          # Docker keys each layer in its store by digest (tar-<digest>/layer.tar),
+          # so only loads of the same image fight over one. Two different images
+          # loading at once can briefly wait on the tarball's `repositories`
+          # entry; dockerd retries that and both loads succeed.
           dockerd = machine.succeed(f"journalctl -u docker.service --since '{cold_since}' --no-pager")
-          assert "locked for" not in dockerd, "concurrent loads of one image raced"
+          assert "layer.tar locked" not in dockerd, "concurrent loads of one image raced"
           loaders = machine.succeed(f"journalctl --since '{cold_since}' --no-pager -o cat | grep -c 'Loaded image: ${appRef}' || true").strip()
           assert loaders == "1", f"the app image was loaded {loaders} times"
 
@@ -381,6 +400,18 @@ testers.runNixOSTest {
           # The loaders' units didn't change, so the switch reloaded nothing.
           switched = machine.succeed(f"journalctl --since '{switch_since}' --no-pager -o cat")
           assert "Loaded image" not in switched, "an unchanged image was reloaded"
+
+      with subtest("data left in the old Docker volume stops the supervisor until it's moved"):
+          machine.execute("systemctl stop rakazo.target")
+          machine.succeed("mv /var/lib/rakazo/appdata /var/lib/rakazo/appdata.real && install -d -o 1000 -g 1000 -m 700 /var/lib/rakazo/appdata")
+          machine.succeed("docker volume create rakazo_appdata")
+          machine.wait_until_succeeds(
+              "systemctl show -p ActiveState --value docker-rakazo-supervisor | grep -qxE 'inactive|failed'"
+          )
+          machine.fail("systemctl start docker-rakazo-supervisor.service")
+          journal = machine.succeed("journalctl -u docker-rakazo-supervisor -n 20 --no-pager")
+          assert "still in the Docker volume rakazo_appdata" in journal, journal
+          machine.succeed("docker volume rm rakazo_appdata && rmdir /var/lib/rakazo/appdata && mv /var/lib/rakazo/appdata.real /var/lib/rakazo/appdata")
 
       # The second VM: postgres never becomes healthy, so its unit must fail
       # within startTimeout (set to 20s on that node) and rakazo.target must

@@ -202,17 +202,39 @@ let
     ) (lib.attrNames services);
   };
 
-  # Upstream's `data-init`: a one-time chown of the appdata volume, so bot
-  # homes stay writable. Runs in a throwaway container from the locked
-  # busybox image before the supervisor starts.
-  appdataChown = pkgs.writeShellApplication {
-    name = "rakazo-appdata-chown";
-    runtimeInputs = [ docker ];
+  # App data lives in host folders that the config owns (tmpfiles), bind
+  # mounted where upstream mounts its named volumes. With /data a bind mount,
+  # the supervisor bind-mounts each bot's own homes/<id> into its computer
+  # (upstream's computerHomeStorage), so bots still see only their slice.
+  # This replaces upstream's `data-init` chown; Postgres keeps its volume.
+  hostVolumes = {
+    rakazo_appdata = "${cfg.stateDir}/appdata";
+  };
+  hostVolume =
+    volume:
+    let
+      parts = lib.splitString ":" volume;
+      source = lib.head parts;
+    in
+    if hostVolumes ? ${source} then
+      lib.concatStringsSep ":" ([ hostVolumes.${source} ] ++ lib.tail parts)
+    else
+      volume;
+
+  # A check, not a mover: data still in the old Docker volume while the new
+  # folder is empty means the one-time move (README) hasn't happened, and
+  # starting would show every bot with an empty home.
+  appdataMoved = pkgs.writeShellApplication {
+    name = "rakazo-appdata-moved";
+    runtimeInputs = [ docker pkgs.coreutils ];
     text = ''
-      ${docker}/bin/docker load -i ${cfg.images.busybox}
-      ${docker}/bin/docker run --rm --network none --pull never \
-        -v rakazo_appdata:/data ${lib.escapeShellArg (imageRef "busybox")} \
-        chown -R 1000:1000 /data
+      dir=${lib.escapeShellArg hostVolumes.rakazo_appdata}
+      if ${docker}/bin/docker volume inspect rakazo_appdata >/dev/null 2>&1 \
+        && [ -z "$(ls -A "$dir" 2>/dev/null)" ]; then
+        echo "rakazo: the app data is still in the Docker volume rakazo_appdata and $dir is empty." >&2
+        echo "  next: move it once, as the README's 'Moving app data to a host folder' says" >&2
+        exit 1
+      fi
     '';
   };
 
@@ -310,10 +332,9 @@ let
         >"$tmp/rakazo.dump"
       docker exec -i rakazo-postgres pg_restore --list <"$tmp/rakazo.dump" >/dev/null
 
-      # Read the volume from the host: bot homes are root-only files that the
-      # cap-dropped app containers can't read. The module fixes the volume
-      # name, so the backup always reads the stack's data.
-      appdata=$(docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
+      # Read the folder from the host: bot homes hold files the cap-dropped
+      # app containers can't read.
+      appdata=${lib.escapeShellArg hostVolumes.rakazo_appdata}
       # Bots write while this runs; tar exits 1 for "file changed as we read
       # it", which still yields a usable archive. Only 2 is fatal.
       rc=0
@@ -412,9 +433,10 @@ in
       type = absolutePath;
       default = "/var/lib/rakazo";
       description = ''
-        Holds the Beeper token `beeper-bridge-login` writes. Secrets come
-        from `secretsFile`; the database and app data live in Docker volumes
-        (`rakazo_pgdata`, `rakazo_appdata`), not here.
+        Holds the app data (`appdata/`: bot homes and files, owned by uid
+        1000 and only readable by it) and the Beeper token
+        `beeper-bridge-login` writes. Secrets come from `secretsFile`; the
+        database lives in the Docker volume `rakazo_pgdata`.
       '';
     };
 
@@ -807,7 +829,7 @@ in
             in
             (lib.optionalAttrs entry.env_file settings) // own // lib.intersectAttrs own cfg.extraSettings;
           environmentFiles = [ cfg.secretsFile ];
-          volumes = entry.volumes;
+          volumes = map hostVolume entry.volumes;
           ports = entry.ports;
           # The supervisor finds the web container by these Compose labels and
           # joins it to each bot's isolated network so it can proxy the screen.
@@ -956,12 +978,12 @@ in
           ++ lib.optionals (service == "supervisor") [ "rakazo-computer-image.service" ];
           # A check, not a generator: a missing or malformed secret stops the
           # container before oci-containers' own preStart removes the old one.
-          # The supervisor then runs upstream's `data-init` chown: bot homes
-          # must be writable before it starts.
+          # The supervisor also checks the app data was moved out of the old
+          # Docker volume.
           preStart = lib.mkBefore (
             lib.concatStringsSep "\n" (
               [ "${rakazo-secrets}/bin/rakazo-secrets validate ${lib.escapeShellArg cfg.secretsFile}" ]
-              ++ lib.optional (service == "supervisor") "${appdataChown}/bin/rakazo-appdata-chown"
+              ++ lib.optional (service == "supervisor") "${appdataMoved}/bin/rakazo-appdata-moved"
             )
           );
         }
@@ -1156,9 +1178,17 @@ in
 
     # 0755 so rakazo-check can see the secrets file's owner and mode without
     # root; the file itself is 0600.
+    # The app data folder replaces upstream's `data-init` chown: `d` makes it
+    # owned by the app's uid 1000, and `Z` sets that owner on everything
+    # inside (like the old `chown -R`) at boot and on every switch. 0700, so
+    # only uid 1000 and root can read bot homes.
     systemd.tmpfiles.rules = [
       "d ${cfg.stateDir} 0755 root root -"
     ]
+    ++ lib.concatMap (dir: [
+      "d ${dir} 0700 1000 1000 -"
+      "Z ${dir} - 1000 1000 -"
+    ]) (lib.attrValues hostVolumes)
     ++ lib.optional cfg.backup.enable "d ${cfg.backup.dir} 0755 root root -";
 
     # Loaded before Docker so no bot starts unconfined, and reloaded (one

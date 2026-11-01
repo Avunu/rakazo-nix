@@ -118,8 +118,8 @@ in
       retries = 20;
     };
     # Upstream's `computer` (pull-only stub) and `data-init` (one-time chown)
-    # dependencies are provided by `rakazo-computer-image` and the supervisor
-    # unit's appdata chown instead.
+    # dependencies are provided by `rakazo-computer-image` and the app data
+    # folder's tmpfiles rules instead.
     dependsOn = { };
     ignoredDependsOn = {
       computer = "service_completed_successfully";
@@ -258,10 +258,11 @@ in
       networkMode = "none";
       restart = "no";
     };
-    # One-time chown of the appdata volume; runs as the supervisor's preStart.
+    # One-time chown of the appdata volume. The module keeps app data in a
+    # host folder that systemd.tmpfiles owns (`d` + `Z` to uid 1000) instead.
     data-init = {
-      reason = "one-time chown of the appdata volume";
-      image = "busybox";
+      reason = "one-time chown of the appdata volume; systemd.tmpfiles owns the folder instead";
+      image = "busybox:1";
       cmd = [
         "chown"
         "-R"

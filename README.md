@@ -59,8 +59,9 @@ The build downloads several GB of images into the Nix store, and the first start
 Docker, so allow a few minutes.
 
 If you are moving from the older Compose-based module: the first switch stops the old stack
-(without deleting volumes) and starts the new containers on the same `rakazo_pgdata` and
-`rakazo_appdata` volumes. Your users, bots and bot homes carry over.
+(without deleting volumes) and starts the new containers on the same `rakazo_pgdata` volume. App data
+now lives in a folder instead of the `rakazo_appdata` volume; move it once as
+[Moving app data to a host folder](#moving-app-data-to-a-host-folder) says.
 
 ### Reaching it from your tailnet
 
@@ -221,6 +222,39 @@ If you used `openrouterKeyFile`, add its key as a line `OPENROUTER_API_KEY=<key>
 do step 4, rebuild and run `sudo rakazo-check`. Once it passes, delete the old copies:
 `sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
 
+## App data
+
+Bot homes, uploaded files and sessions live in `/var/lib/rakazo/appdata` (under `stateDir`), bind
+mounted at `/data` in the supervisor, api and worker. The config owns that folder: two
+`systemd.tmpfiles` rules make it owned by uid 1000 (the app's user), mode 0700, and reset the owner
+of everything inside to 1000 at boot and on every switch. That replaces upstream's `data-init`
+container, which ran `chown -R` before each start.
+
+Each bot computer still sees only its own home. When `/data` is a plain folder, upstream's
+supervisor bind-mounts just `homes/<bot>` into that bot's computer.
+
+The database stays in the Docker volume `rakazo_pgdata`.
+
+### Moving app data to a host folder
+
+Older versions kept app data in the Docker volume `rakazo_appdata`. Move it once, with the stack
+stopped. Until you do, the supervisor refuses to start and says so (it checks; it never moves data
+itself).
+
+```sh
+sudo systemctl start rakazo-backup     # first, while postgres runs
+sudo systemctl stop rakazo.target
+v=$(sudo docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
+sudo cp -a "$v"/. /var/lib/rakazo/appdata/
+# Bot computers made before the move still mount the old volume, and the supervisor
+# would reuse them as they are. Remove them; it recreates each one on next use.
+sudo docker rm -f $(sudo docker ps -aq --filter label=rakazo.managed=true)
+sudo docker volume rm rakazo_appdata   # only once the copy is there
+sudo systemd-tmpfiles --create         # owner and mode, now rather than at next boot
+sudo systemctl start rakazo.target
+sudo rakazo-check
+```
+
 ## Options
 
 All under `services.rakazo`:
@@ -230,7 +264,7 @@ All under `services.rakazo`:
 | `enable` | `false` | Run Rakazo. |
 | `dockerUsers` | `[ ]` | Users added to the `docker` group. That group has root-level power over the machine. |
 | `webPort` / `apiPort` | `5173` / `3100` | Ports on 127.0.0.1. |
-| `images.<app\|computer\|postgres\|busybox>` | the image in `image-lock.json` | The image tarball for each image. Tests and emergencies can swap one; normally leave it alone. |
+| `images.<app\|computer\|postgres>` | the image in `image-lock.json` | The image tarball for each image. Tests and emergencies can swap one; normally leave it alone. |
 | `computer.memory` | `"1536m"` | Memory per bot computer. Upstream uses `2g`. This is lower so a few bots leave room for your own work. |
 | `computer.cpus` | `2` | CPU cores per bot computer. |
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
@@ -288,7 +322,7 @@ A bot's workaround won't get past this either. A forwarder inside the bot comput
 traffic from a pool address.
 
 **Once, after the first rebuild with isolation**, recreate the bot networks that already exist.
-They keep their old addresses until you do. Bot homes live on the `rakazo_appdata` volume, so nothing
+They keep their old addresses until you do. Bot homes live in `/var/lib/rakazo/appdata`, so nothing
 is lost:
 
 ```sh
@@ -473,7 +507,7 @@ A timer runs `rakazo-backup` once a day. Each run makes a folder like
 `/var/backups/rakazo/20260924T031500Z/`, readable only by root, containing:
 
 - `rakazo.dump`: the database, in Postgres's own format. The backup checks it can list its contents.
-- `appdata.tgz`: the app data volume (bot homes, files, sessions).
+- `appdata.tgz`: the app data folder, `/var/lib/rakazo/appdata` (bot homes, files, sessions).
 - `SHA256SUMS`: checksums for both.
 
 A backup is written under a temporary name and renamed only once it's complete, so a failed run
@@ -503,7 +537,7 @@ rakazo exec postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" &&
 rakazo exec -i postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <"$b/rakazo.dump"
 
 # Replace the app data.
-v=$(docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
+v=/var/lib/rakazo/appdata
 find "$v" -mindepth 1 -delete
 tar -xzf "$b/appdata.tgz" --numeric-owner -C "$v"
 

@@ -333,8 +333,16 @@ let
         enabled.systemd.services.rakazo-computer-image.serviceConfig.ExecStart
       )
     ))
-    (expect "the appdata chown runs before the supervisor" (
-      lib.hasInfix "rakazo-appdata-chown" enabled.systemd.services."docker-rakazo-supervisor".preStart
+    (expect "app data is a tmpfiles-owned host folder bind-mounted at /data; no chown container" (
+      lib.elem "d /var/lib/rakazo/appdata 0700 1000 1000 -" enabled.systemd.tmpfiles.rules
+      && lib.elem "Z /var/lib/rakazo/appdata - 1000 1000 -" enabled.systemd.tmpfiles.rules
+      && lib.all (s: lib.elem "/var/lib/rakazo/appdata:/data" (container enabled s).volumes) [
+        "supervisor"
+        "api"
+        "worker"
+      ]
+      && !(lib.hasInfix "chown" enabled.systemd.services."docker-rakazo-supervisor".preStart)
+      && !(enabled.services.rakazo.images ? busybox)
     ))
     (expect "units that must be healthy wait inside their start job; web waits for the UI; worker starts at once" (
       lib.all (

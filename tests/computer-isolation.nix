@@ -43,7 +43,6 @@ testers.runNixOSTest {
           app = standin;
           computer = standin;
           postgres = standin;
-          busybox = standin;
         };
       };
       systemd.targets.rakazo.wantedBy = lib.mkForce [ ];

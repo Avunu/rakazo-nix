@@ -164,8 +164,7 @@ writeShellApplication {
 
     # 2. The image lock: digests from the registry (app, computer) and from
     #    upstream's Compose file (Postgres is pinned there), then each new
-    #    image's Nix hash. Busybox only chowns a volume and upstream doesn't
-    #    pin it, so it keeps its entry.
+    #    image's Nix hash.
     compose=$src/infra/compose/docker-compose.images.yml
     pg=$(grep -oE 'postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$compose" | head -n 1) ||
       die "found no digest-pinned postgres image in upstream's Compose file at $target"

@@ -18,12 +18,6 @@
       "tag": "16",
       "digest": "sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5",
       "hash": "sha256-+H5olEsCoqTkvsNANO60297ldw/6xYBwePKXRqRVDY8="
-    },
-    "busybox": {
-      "name": "busybox",
-      "tag": "1",
-      "digest": "sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e",
-      "hash": "sha256-U5hiJ4+05/VvG8vnzIR5XyRkwngrYfdpaYuU3+FkVJs="
     }
   }
 }
