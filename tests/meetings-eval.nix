@@ -44,6 +44,8 @@ let
   );
 in
 assert !storeToken.success;
+# Noctalia's plugin source points at /run/current-system/sw/share/noctalia-plugins.
+assert builtins.elem "/share/noctalia-plugins" withToken.environment.pathsToLink;
 writeText "meetings-eval" ''
   ${evaluates withToken}
 ''

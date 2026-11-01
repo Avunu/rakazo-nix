@@ -120,6 +120,10 @@ in
     environment.systemPackages = lib.optional cfg.recorder.enable (
       pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; inherit (cfg.recorder) voiceModel; }
     );
+    # Only some share/ folders reach /run/current-system/sw by default. This
+    # puts the bar plugin at /run/current-system/sw/share/noctalia-plugins,
+    # where Noctalia's "meetings" plugin source points.
+    environment.pathsToLink = lib.optional cfg.recorder.enable "/share/noctalia-plugins";
 
     # Outside the transcriber's sandbox, which can't reach the desktop on
     # purpose. It only reads the meetings folder, and moves a failed recording
