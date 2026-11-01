@@ -134,6 +134,13 @@ in
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];
       unitConfig.ConditionUser = cfg.user;
+      # NixOS gives units a bare PATH. Open hands the file to the user's
+      # default app (xdg-open), so it needs the same programs a login shell sees.
+      path = [
+        "/run/wrappers"
+        "/etc/profiles/per-user/${cfg.user}"
+        "/run/current-system/sw"
+      ];
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
           (lib.getExe meeting-notify)
