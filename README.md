@@ -161,7 +161,9 @@ agenix's default. On a workstation that means nothing new to create or back up. 
 own SSH key is a second recipient, so you can edit the secrets and re-encrypt them if the machine is
 ever reinstalled with a new host key.
 
-1. Add the input to `/etc/nixos/flake.nix`:
+1. Add the input to `/etc/nixos/flake.nix`. Skip this step and the `imports` line in step 4 if
+   your config already imports agenix (`my-workstation-module` does; a second copy fails with
+   "`age.identityPaths` is already declared"):
 
    ```nix
    agenix.url = "github:ryantm/agenix";
@@ -256,11 +258,12 @@ itself).
 ```sh
 sudo systemctl start rakazo-backup     # first, while postgres runs
 sudo systemctl stop rakazo.target
-v=$(sudo docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
-sudo cp -a "$v"/. /var/lib/rakazo/appdata/
-# Bot computers made before the move still mount the old volume, and the supervisor
-# would reuse them as they are. Remove them; it recreates each one on next use.
+# Bot computers write into the old volume and keep it mounted, and the supervisor
+# would reuse them as they are. Remove them first; it recreates each one on next use.
 sudo docker rm -f $(sudo docker ps -aq --filter label=rakazo.managed=true)
+v=$(sudo docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
+sudo install -d -m 700 -o 1000 -g 1000 /var/lib/rakazo/appdata
+sudo cp -a "$v"/. /var/lib/rakazo/appdata/
 sudo docker volume rm rakazo_appdata   # only once the copy is there
 sudo systemd-tmpfiles --create         # owner and mode, now rather than at next boot
 sudo systemctl start rakazo.target
@@ -691,8 +694,9 @@ on its own. Do them in this order, in one sitting:
 2. **Secrets**: [Moving a running host to agenix](#moving-a-running-host-to-agenix), up to and
    including the `local.nix` lines. Don't rebuild yet.
 3. **App data**: stop the stack and move the data, as in
-   [Moving app data to a host folder](#moving-app-data-to-a-host-folder) (skip its backup line;
-   you just took one).
+   [Moving app data to a host folder](#moving-app-data-to-a-host-folder), up to and including
+   `docker volume rm`. Skip its backup line (you just took one) and its last three lines: the old
+   module would recreate an empty `rakazo_appdata` volume, and step 4 starts the stack anyway.
 4. **Rebuild**: `sudo nixos-rebuild switch --flake /etc/nixos`. The build downloads the new
    images first; if it fails, nothing running changes.
 5. **Check**: `sudo rakazo-check`, then open the UI and ask your bots something.
