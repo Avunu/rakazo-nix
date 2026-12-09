@@ -399,6 +399,18 @@ let
     description = "absolute path (as a string, so the file is not copied into the Nix store)";
   };
 
+  # CVE-2026-98432: an IPv4 header longer than 5 words carries options.
+  tcpMitigation = pkgs.writeText "rakazo-tcp-options.nft" ''
+    table ip rakazo-tcp-options
+    delete table ip rakazo-tcp-options
+    table ip rakazo-tcp-options {
+      chain input {
+        type filter hook input priority -10; policy accept;
+        iifname != "lo" ip protocol tcp ip hdrlength > 5 counter drop
+      }
+    }
+  '';
+
   # Bot computers may reach the internet, their own network and DNS, but not
   # this host or any private range. Addresses are matched, not interfaces:
   # the supervisor names networks at runtime, but they all come from the pool.
@@ -665,6 +677,18 @@ in
         `RAKAZO_HOST` reaches web's host allowlist and `BETTER_AUTH_URL`
         replaces api's local default. They are written to the Nix store, so
         never put a key or password here.
+      '';
+    };
+
+    hostTcpMitigation = lib.mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Host mitigation for CVE-2026-98432 (the October Linux TCP bug), the
+        same one upstream added in its #3025: drop inbound IPv4 TCP packets
+        that carry IP options (anything but loopback), and turn multipath TCP
+        off. Superseded once the host runs a kernel with the fix; turn it off
+        then if the rule gets in the way.
       '';
     };
 
@@ -940,6 +964,12 @@ in
       };
     };
 
+    # CVE-2026-98432 host mitigation (see the hostTcpMitigation option).
+    # A header length above 5 words means the IPv4 header has options.
+    boot.kernel.sysctl = lib.mkIf cfg.hostTcpMitigation {
+      "net.mptcp.enabled" = lib.mkDefault 0;
+    };
+
     # One target pulls in every Rakazo container, so
     # `systemctl start|stop|status rakazo.target` controls the whole stack.
     systemd.targets.rakazo = {
@@ -1075,6 +1105,23 @@ in
       }) (lib.attrNames services)
     )
     // {
+      rakazo-tcp-mitigation = lib.mkIf cfg.hostTcpMitigation {
+        description = "Drop inbound TCP packets with IP options (CVE-2026-98432)";
+        wantedBy = [
+          "multi-user.target"
+          "network-pre.target"
+        ];
+        before = [ "network-pre.target" ];
+        reloadIfChanged = true;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
+          ExecReload = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
+          ExecStop = "${pkgs.nftables}/bin/nft delete table ip rakazo-tcp-options";
+        };
+      };
+
       rakazo-computer-firewall = lib.mkIf cfg.computer.network.isolate {
         description = "Keep Rakazo bot computers off this host and private networks";
         wantedBy = [

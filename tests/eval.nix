@@ -448,6 +448,10 @@ let
       && enabled.systemd.services ? rakazo-computer-firewall
       && lib.elem "docker.service" enabled.systemd.services.rakazo-computer-firewall.before
     ))
+    (expect "host TCP mitigation drops IP-option TCP and turns mptcp off" (
+      enabled.systemd.services ? rakazo-tcp-mitigation
+      && enabled.boot.kernel.sysctl."net.mptcp.enabled" == 0
+    ))
     (expect "isolation off leaves Docker's pools and the firewall alone" (
       !(notIsolated.virtualisation.docker.daemon.settings ? default-address-pools)
       && !(notIsolated.systemd.services ? rakazo-computer-firewall)
