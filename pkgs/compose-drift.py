@@ -144,7 +144,11 @@ def normalize(compose, manifest, refs, overrides):
                 "restart": svc.get("restart"),
             }
             continue
-        deps = {d: c["condition"] for d, c in (svc.get("depends_on") or {}).items()}
+        raw_deps = svc.get("depends_on") or {}
+        # Compose allows the short list form; every entry then means service_started.
+        if isinstance(raw_deps, list):
+            raw_deps = {d: {"condition": "service_started"} for d in raw_deps}
+        deps = {d: c.get("condition", "service_started") for d, c in raw_deps.items()}
         networks = svc.get("networks") or []
         env, passthrough = environment(svc.get("environment"), overrides)
         services[name] = {

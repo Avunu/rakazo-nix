@@ -285,6 +285,7 @@ All under `services.rakazo`:
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
 | `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
 | `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
+| `hostTcpMitigation` | `true` | Drop inbound IPv4 TCP packets carrying IP options and turn multipath TCP off (CVE-2026-98432 host mitigation, same as upstream #3025). Remove once the host kernel has the fix. |
 | `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
 | `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
