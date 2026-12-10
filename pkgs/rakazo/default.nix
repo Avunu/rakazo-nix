@@ -127,8 +127,27 @@ stdenv.mkDerivation {
       await build(serverBuildOptions("apps/web/server/standalone-server.ts", "apps/web/dist-server/index.js"));
     '
 
+    # The production tree starts from nothing. A prod install only unlinks the dev packages:
+    # their folders stay in node_modules/.pnpm, which is most of the dev tree (Biome, Turbo,
+    # TypeScript, Vitest). Prisma's client is generated into packages/db/src, not here.
+    find . -name node_modules -type d -prune -exec rm -rf {} +
     pnpm install --frozen-lockfile --prod --offline --ignore-scripts
     cp ${prunedLock} pnpm-lock.yaml
+
+    # Every package a bundle loads from node_modules/.pnpm must survive the fresh install.
+    for pkg in $(grep -rhoE 'node_modules/[.]pnpm/[A-Za-z0-9@_.+=-]+' apps/api/dist apps/worker/dist apps/web/dist-server | sed 's#node_modules/[.]pnpm/##' | sort -u); do
+      test -d "node_modules/.pnpm/$pkg" || { echo "a bundle loads $pkg, which the production install lacks" >&2; exit 1; }
+    done
+
+    # pnpm writes each tarball's store path into these two files, which would pull all of
+    # them (585 MiB) into the closure. Nothing at runtime reads them.
+    rm -f node_modules/.pnpm/lock.yaml node_modules/.pnpm-workspace-state-v1.json
+    # Declarations and source maps serve editors and debuggers. The server bundles keep
+    # their own maps, which the units load with --enable-source-maps.
+    find node_modules/.pnpm -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \) -delete
+    # The browser bundle's maps are read only by devtools. Upstream's image also drops docs and examples.
+    find apps/web/dist -name '*.map' -delete
+    rm -rf docs examples
     runHook postBuild
   '';
 

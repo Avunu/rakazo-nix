@@ -18,6 +18,10 @@ computers.
 - Bot screens are published on loopback (`SANDBOX_SCREEN_NETWORK=published`), a deliberate change
   from upstream's isolated mode.
 - Host TCP mitigation for CVE-2026-98432 (`hostTcpMitigation`).
+- The server closure is 1.0 GiB, down from 2.7 GiB. The production install starts from an empty
+  `node_modules`, the tarball store paths pnpm records are dropped, and declaration files,
+  dependency source maps, the browser bundle's maps, `docs/` and `examples/` are removed. The
+  server bundles keep their source maps for `--enable-source-maps`.
 - Checks in `flake.nix`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `compose-drift`
   with `compose-drift-detects`, the bridge and meeting tests, and the VM tests `computer-isolation`
   and `native-stack`. `native-stack` boots the whole stack, runs `rakazo-check` against live systemd,
@@ -37,8 +41,12 @@ computers.
 6. **Known code problems, not fixed here:**
    - `rakazo.target` has no `After=` on its services, so it can report active before they are healthy.
    - The `rakazo-check` image check looks the image up by name only. It does not compare digests.
-7. **Meeting transcription.** The Whisper model is not pinned to a revision (`pkgs/meeting-transcribe.*`).
-8. **Kernel fix.** Once the host runs a kernel with the CVE fix, the TCP mitigation can go. That
+7. **Upstream runtime dependencies that the server does not load.** `vite` and `rolldown` (45 MiB,
+   declared by `apps/web`) and `typescript` (25 MiB, a peer of `viem`) stay installed because upstream
+   declares them as dependencies. Moving `vite` to devDependencies upstream would drop them here too.
+   `@prisma/studio-core` (43 MiB) comes with the `prisma` CLI that migrations use.
+8. **Meeting transcription.** The Whisper model is not pinned to a revision (`pkgs/meeting-transcribe.*`).
+9. **Kernel fix.** Once the host runs a kernel with the CVE fix, the TCP mitigation can go. That
    depends on nixpkgs.
 
 ## Decisions for a person
