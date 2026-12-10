@@ -3,11 +3,28 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # Upstream source, locked to one commit on main. Main publishes images
-    # tagged sha-<full commit>, so this lock pins the code that runs.
-    # Consumers override it with their own commit-pinned input (see README).
+    # Upstream source at one commit. The server is built from its pnpm lock, so the commit
+    # pins both the code and the dependencies that run. The image lock must name the same
+    # commit; the module refuses a mismatch.
     rakazo = {
-      url = "github:elie222/rakazo";
+      url = "github:elie222/rakazo/22aeb7fa8f57798ed4fd5fa953c0f62366b9da44";
+      flake = false;
+    };
+    # The pnpm lock importer, and the flake-parts module it needs, as frappe-nix and
+    # odoo-nix take them.
+    flake-parts = {
+      url = "github:hercules-ci/flake-parts";
+      inputs.nixpkgs-lib.follows = "nixpkgs";
+    };
+    python-devops-nix = {
+      url = "github:Avunu/python-devops-nix/release";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
+    # pnpm2nix's lockfile.nix turns the lock into one fetch per package. A source tree, not
+    # a flake, so its own inputs add nothing to this lock.
+    pnpm2nix = {
+      url = "github:FliegendeWurst/pnpm2nix-nzbr";
       flake = false;
     };
   };
@@ -17,11 +34,16 @@
       self,
       nixpkgs,
       rakazo,
+      python-devops-nix,
+      pnpm2nix,
+      ...
     }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       lock = builtins.fromJSON (builtins.readFile ./image-lock.json);
+      # The bot computer image, by the name the supervisor starts bots from.
+      computerRef = "${lock.images.computer.name}:${lock.images.computer.tag}";
       # The service manifest as JSON, for the drift check. A plain build
       # input: nothing at evaluation waits on it.
       manifestJson = pkgs.writeText "rakazo-manifest.json" (
@@ -35,14 +57,23 @@
         {
           imports = [ ./modules/rakazo.nix ];
           services.rakazo.upstream = lib.mkDefault rakazo;
+          services.rakazo.package = lib.mkDefault self.packages.${system}.rakazo-server;
         };
       nixosModules.default = self.nixosModules.rakazo;
       nixosModules.meetings = ./modules/meetings.nix;
 
       packages.${system} = {
+        # The server (api, worker, web, supervisor) built from Rakazo's pnpm lock, to run
+        # with no container. Built in place, so it runs from its own tree.
+        rakazo-server = pkgs.callPackage ./pkgs/rakazo/default.nix {
+          inherit pkgs pnpm2nix;
+          nodeLib = python-devops-nix.lib.node;
+          upstream = rakazo;
+        };
         rakazo-secrets = pkgs.callPackage ./pkgs/rakazo-secrets.nix { };
         rakazo-check = pkgs.callPackage ./pkgs/rakazo-check.nix {
           inherit (self.packages.${system}) rakazo-secrets;
+          inherit computerRef;
         };
         rakazo-update = pkgs.callPackage ./pkgs/rakazo-update.nix { };
         compose-drift = pkgs.callPackage ./pkgs/compose-drift.nix { };
@@ -57,6 +88,7 @@
       checks.${system} = {
         rakazo-check = pkgs.callPackage ./tests/rakazo-check.nix {
           inherit (self.packages.${system}) rakazo-check;
+          inherit computerRef;
         };
         rakazo-secrets = pkgs.callPackage ./tests/rakazo-secrets.nix {
           inherit (self.packages.${system}) rakazo-secrets;
@@ -104,7 +136,7 @@
         computer-isolation = pkgs.callPackage ./tests/computer-isolation.nix {
           rakazoModule = self.nixosModules.rakazo;
         };
-        stack = pkgs.callPackage ./tests/stack.nix {
+        native-stack = pkgs.callPackage ./tests/native-stack.nix {
           rakazoModule = self.nixosModules.rakazo;
         };
         eval = pkgs.callPackage ./tests/eval.nix {

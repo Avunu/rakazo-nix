@@ -1,28 +1,50 @@
-# Status: finishing the proof of concept
+# Status
 
-Origin: Gideon Abror's `<owner>/rakazo-nixos` (history kept; 47 commits as cloned, shallow).
-Local project only, no remote yet. Plan: publish as `Avunu/rakazo-nix` once approved.
+Rakazo runs as native systemd services on the host. The server is built from the upstream commit
+pinned in `flake.nix` (`22aeb7f`, also recorded in `image-lock.json`). Docker runs only the bot
+computers.
 
-## Done in this branch (`avunu/finish-poc`)
+## Done
 
-- Closes issue #1 item 1: `services.rakazo.hostTcpMitigation` (default on). A oneshot unit
-  `rakazo-tcp-mitigation` loads an nft table that drops non-loopback inbound TCP with IP options,
-  and `net.mptcp.enabled = 0`. Loaded for real in an unprivileged netns; eval test added.
-- Closes issue #1 item 2 (partly): pin moved from `5636383` (2026-11-01 00:52Z) to `a0fb9c1`,
-  the merge commit of upstream #3027 (RLS bypass now needs a key) which also contains #3025.
-  `compose-drift`, `compose-drift-detects` and `eval` pass.
-- `compose-drift` now understands the short list form of `depends_on` (needed by newer upstream
-  Compose files; it crashed before).
+- Native module: PostgreSQL 16, the secrets check, the owner password step, the migration unit, the
+  API, worker, web UI and supervisor, and `rakazo.target` (`modules/rakazo.nix`).
+- The server is built from the pinned pnpm lock (`pkgs/rakazo/default.nix`).
+- The bot computer image is pinned by digest in `image-lock.json` and loaded by `rakazo-computer-image`.
+- `rakazo-check` checks Docker, the secrets file, the units, health, the computer image, backups and
+  Beeper.
+- `rakazo-secrets validate` runs before the units that read the secrets file. `generate` fills in
+  missing secrets and writes the database URLs for `127.0.0.1:5432`.
+- Daily backup: a custom-format database dump and an app data archive, with checksums.
+- Bot screens are published on loopback (`SANDBOX_SCREEN_NETWORK=published`), a deliberate change
+  from upstream's isolated mode.
+- Host TCP mitigation for CVE-2026-98432 (`hostTcpMitigation`).
+- Checks in `flake.nix`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `compose-drift`
+  with `compose-drift-detects`, the bridge and meeting tests, and the VM tests `computer-isolation`
+  and `native-stack`. `native-stack` boots the whole stack, runs `rakazo-check` against live systemd,
+  and fails on any asset-archive write error.
 
-## Not done / needs a human
+## Not done or not verified
 
-1. Upstream HEAD (`8dcadaa`, about 3600 commits ahead) fails drift. `modules/manifest.nix` needs:
-   new `tailscale`, `tailscale-ingress` and `updater` services (ignore with a reason, or wire up),
-   worker `--max-semi-space-size=64`, `EMAIL_COPY_DIR`, `RAKAZO_LOOPBACK_HOST`, `WEB_ORIGIN`,
-   `RAKAZO_WORKER_MEMORY_LIMIT`, new web passthroughs (`RAKAZO_ALLOWED_HOSTS`, `RAKAZO_THEME`),
-   new `data-init` command, `control` network and extra volumes. Do this in a maintenance window.
-2. Real-host steps need sudo on the machine: backup, `nixos-rebuild switch`, `rakazo-check`.
-   Not run: these change a live system.
-3. Kernel upgrade item (supersedes the mitigation) depends on nixpkgs.
-4. Issue #1 item 3: pin the Whisper model revision in `meeting-transcribe` (still unpinned).
-5. Ownership/hosting questions: see `a local note`.
+1. **Restore on the native module.** Not rehearsed. Table owners after `pg_restore --no-owner` are
+   not checked.
+2. **Bot computers on a real Docker host.** The VM tests use a stand-in image.
+3. **Published screens.** Any process on the host can reach a bot screen port. Upstream's isolated
+   mode is the default, and it needs a web server that can join the bot networks.
+4. **Personal CLI model providers.** Upstream blocks them only inside containers, so they are not
+   blocked on this native install.
+5. **Upstream drift.** The manifest matches the pinned commit. The next pin move needs manifest
+   changes, and the drift check lists them.
+6. **Known code problems, not fixed here:**
+   - `rakazo.target` has no `After=` on its services, so it can report active before they are healthy.
+   - The `rakazo-check` image check looks the image up by name only. It does not compare digests.
+7. **Meeting transcription.** The Whisper model is not pinned to a revision (`pkgs/meeting-transcribe.*`).
+8. **Kernel fix.** Once the host runs a kernel with the CVE fix, the TCP mitigation can go. That
+   depends on nixpkgs.
+
+## Decisions for a person
+
+- Screen mode: `published` (current, on loopback) or `isolated` (upstream's default, which needs
+  the web server to join the bot networks).
+- Whether personal CLI model providers should stay available on native installs (item 4).
+- Whether to pin the Whisper model revision now.
+- Ownership and hosting of the public repo. The publish location is not decided.

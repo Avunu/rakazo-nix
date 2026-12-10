@@ -27,13 +27,12 @@ let
             fsType = "ext4";
           };
           system.stateVersion = "26.11";
-          # What my-workstation-module turns on.
+          # What my-workstation-module turns on. The module turns the socket back off.
           virtualisation.podman = {
             enable = true;
             dockerCompat = true;
             dockerSocket.enable = true;
           };
-          virtualisation.oci-containers.backend = "podman";
         }
         base
         extra
@@ -83,6 +82,12 @@ let
       };
     };
   };
+  altPort = evalHost {
+    services.rakazo = {
+      enable = true;
+      apiPort = 4321;
+    };
+  };
   # A local checkout has no rev; the lock pins the images, so evaluation
   # doesn't need one.
   noRev = evalHost {
@@ -103,24 +108,6 @@ let
       computer.network.pool = "172.30.0.0/25";
     };
   };
-  # Options that no longer mean anything fail with what replaced them.
-  removedOption = name: evalHost {
-    services.rakazo = {
-      enable = true;
-      ${name} = "stale";
-    };
-  };
-  staleComposeFile = removedOption "composeFile";
-  staleImageTag = removedOption "imageTag";
-  staleComputerImageTag = removedOption "computerImageTag";
-  staleOpenrouterKeyFile = removedOption "openrouterKeyFile";
-  staleBusybox = evalHost {
-    services.rakazo = {
-      enable = true;
-      images.busybox = nixpkgs.legacyPackages.${system}.hello;
-    };
-  };
-
   # Secrets come only from secretsFile; there is no generated fallback.
   noSecretsFile = evalHostWith { } { services.rakazo.enable = true; };
   # The bridges make no key of their own either.
@@ -153,54 +140,61 @@ let
   revMismatch = evalHost {
     services.rakazo = {
       enable = true;
-      upstream = lib.mkForce { outPath = enabled.services.rakazo.upstream.outPath; rev = otherCommit; };
+      upstream = lib.mkForce {
+        outPath = enabled.services.rakazo.upstream.outPath;
+        rev = otherCommit;
+      };
     };
   };
-  # The images are packages: any image tarball can replace one.
+  # The images are packages: any image tarball can replace the computer image.
   swapped = evalHost {
     services.rakazo = {
       enable = true;
-      images.app = (nixpkgs.legacyPackages.${system}.runCommand "fake-app-image" { } "touch $out");
+      images.computer = nixpkgs.legacyPackages.${system}.runCommand "fake-computer-image" { } "touch $out";
     };
   };
 
   daemon = enabled.virtualisation.docker.daemon.settings;
-  containersOf = config: config.virtualisation.oci-containers.containers;
-  container = config: name: (containersOf config)."rakazo-${name}";
-  names = [
-    "postgres"
-    "supervisor"
+  unit = config: name: config.systemd.services."rakazo-${name}";
+  envOf = config: name: (unit config name).environment;
+  # The names a unit's secrets wrapper hands it: `rakazo-env <names> <file> -- <command>`.
+  secretNames =
+    config: name:
+    lib.splitString "," (lib.elemAt (lib.splitString " " (unit config name).serviceConfig.ExecStart) 1);
+  has = env: name: value: env ? ${name} && env.${name} == value;
+  # The units that read the secrets file.
+  secretUnits = [
+    "db-password"
     "migrate"
     "api"
     "worker"
     "web"
+    "supervisor"
   ];
+
+  expect = name: ok: if ok then name else throw "rakazo eval check failed: ${name}";
+
   imageRefOf =
     key:
     let
       l = imageLock.images.${key};
     in
     "${l.name}:${l.tag}";
-  unit = config: name: config.systemd.services."docker-rakazo-${name}";
-  envOf = config: name: (container config name).environment;
-  has = env: name: value: env ? ${name} && env.${name} == value;
-
-  expect = name: ok: if ok then name else throw "rakazo eval check failed: ${name}";
 
   results = [
     (expect "enabled system evaluates" (evaluates enabled != ""))
     (expect "configured system evaluates" (evaluates configured != ""))
     (expect "disabled system evaluates" (evaluates disabled != ""))
+    (expect "a local checkout without a rev evaluates" (evaluates noRev != ""))
     (expect "disabled leaves Podman's docker socket alone" (
       disabled.virtualisation.podman.dockerSocket.enable && !disabled.virtualisation.docker.enable
     ))
-    (expect "enabled runs Docker and keeps Podman" (
+    (expect "enabled runs Docker and keeps Podman's compat socket off" (
       enabled.virtualisation.docker.enable
       && enabled.virtualisation.podman.enable
       && !enabled.virtualisation.podman.dockerCompat
       && !enabled.virtualisation.podman.dockerSocket.enable
     ))
-    (expect "the containers run on the Docker backend" (enabled.virtualisation.oci-containers.backend == "docker"))
     (expect "daemon matches upstream docker-daemon.json" (
       daemon.live-restore
       && daemon.log-driver == "local"
@@ -213,137 +207,137 @@ let
       && !daemon.userland-proxy
     ))
     (expect "dockerUsers join the docker group" (lib.elem "alice" enabled.users.groups.docker.members))
-    (expect "every container is named rakazo-<service> and pins its image" (
-      lib.all (
-        service:
-        let
-          c = container enabled service;
-          key = if service == "postgres" then "postgres" else "app";
-        in
-        c.pull == "never" && c.image == imageRefOf key && c.autoStart
-      ) names
+    (expect "the units start in order: secrets check, owner password, migration, then the services" (
+      lib.elem "rakazo-migrate.service" enabled.systemd.services.rakazo-secrets-valid.before
+      && lib.elem "rakazo-db-password.service" enabled.systemd.services.rakazo-secrets-valid.before
+      && lib.elem "rakazo-migrate.service" (unit enabled "api").requires
+      && lib.elem "rakazo-migrate.service" (unit enabled "api").after
+      && lib.elem "rakazo-migrate.service" (unit enabled "worker").after
+      && lib.elem "rakazo-api.service" (unit enabled "web").after
+      && lib.elem "rakazo-computer-image.service" (unit enabled "supervisor").after
+      && lib.elem "rakazo-supervisor.service" (unit enabled "computer-image").before
     ))
-    (expect "one container per image loads it, and the others on that image start after it" (
-      (container enabled "postgres").imageFile == enabled.services.rakazo.images.postgres
-      && (container enabled "supervisor").imageFile == enabled.services.rakazo.images.app
-      && lib.all (
-        s:
-        (container enabled s).imageFile == null
-        && lib.elem "docker-rakazo-supervisor.service" (unit enabled s).after
-      ) [
-        "migrate"
+    (expect "migrate is a one-shot that the API requires and the target doesn't start" (
+      (unit enabled "migrate").serviceConfig.Type == "oneshot"
+      && (unit enabled "migrate").serviceConfig.RemainAfterExit
+      && lib.all (s: lib.elem "rakazo-${s}.service" enabled.systemd.targets.rakazo.wants) [
         "api"
         "worker"
         "web"
+        "supervisor"
       ]
-      && !(enabled.systemd.services ? rakazo-images)
+      && !(lib.elem "rakazo-migrate.service" enabled.systemd.targets.rakazo.wants)
     ))
-    (expect "rakazo.target pulls in every container" (
-      enabled.systemd.targets.rakazo.wantedBy == [ "multi-user.target" ]
-      && lib.all (
-        service:
-        lib.elem "rakazo.target" enabled.systemd.services."docker-rakazo-${service}".wantedBy
-        && lib.elem "rakazo.target" enabled.systemd.services."docker-rakazo-${service}".partOf
-      ) names
-      && lib.all (
-        s: lib.elem "${s}.service" enabled.systemd.targets.rakazo.wants
-      ) [
-        "rakazo-networks"
-        "rakazo-computer-image"
+    (expect "every unit that reads secrets gets the secrets file and nothing else" (
+      lib.all (s: lib.elem "secrets:${secretsFile}" (unit enabled s).serviceConfig.LoadCredential) secretUnits
+    ))
+    (expect "only migrate gets the owner login" (
+      lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled "migrate")
+      && lib.all (s: !(lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled s))) [
+        "db-password"
+        "api"
+        "worker"
+        "web"
+        "supervisor"
       ]
+      && lib.elem "POSTGRES_PASSWORD" (secretNames enabled "db-password")
+      && lib.length (secretNames enabled "db-password") == 1
     ))
-    (expect "the API environment carries the settings" (
-      let
-        env = envOf enabled "api";
-      in
-      has env "BETTER_AUTH_URL" "http://127.0.0.1:5173"
-      && has env "SIGNUPS_ENABLED" "true"
-      && has env "CONTENT_ENCRYPTION" "on"
-      && has env "SECRET_STORE" "encrypted"
-      && !(env ? RAKAZO_LOCAL_MODELS)
-      # Settings reach only the containers that read them.
-      && (envOf enabled "web").SIGNUPS_ENABLED or "" == ""
-
+    (expect "the worker never sees the auth or screen-proxy secrets" (
+      !(lib.elem "BETTER_AUTH_SECRET" (secretNames enabled "worker"))
+      && !(lib.elem "SCREEN_PROXY_SECRET" (secretNames enabled "worker"))
     ))
-    (expect "options reach the API environment" (
-      let
-        env = envOf configured "api";
-      in
+    (expect "each service gets the secrets it reads" (
+      lib.elem "BETTER_AUTH_SECRET" (secretNames enabled "api")
+      && lib.elem "DATABASE_URL" (secretNames enabled "api")
+      && lib.elem "SCREEN_PROXY_SECRET" (secretNames enabled "web")
+      && lib.elem "SANDBOX_SUPERVISOR_TOKEN" (secretNames enabled "supervisor")
+      && !(lib.elem "DATABASE_URL" (secretNames enabled "supervisor"))
+    ))
+    (expect "the secrets file is checked before anything reads it" (
+      lib.elem "rakazo-supervisor.service" enabled.systemd.services.rakazo-secrets-valid.before
+      && lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled "secrets-valid").serviceConfig.ExecStart
+    ))
+    (expect "options reach the API and the supervisor" (
       has (envOf configured "supervisor") "RAKAZO_COMPUTER_MEMORY" "none"
-      && has env "RAKAZO_LOCAL_MODELS" "qwen3:4b,qwen3-vl"
-      && has env "RAKAZO_LOCAL_MODELS_URL" "http://192.168.1.10:11434/v1"
-      && has env "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
-      && has env "SIGNUPS_ENABLED" "false"
-      && has env "SIGNUP_ALLOWLIST" "@example.com"
+      && has (envOf configured "api") "RAKAZO_LOCAL_MODELS" "qwen3:4b,qwen3-vl"
+      && has (envOf configured "api") "RAKAZO_LOCAL_MODELS_URL" "http://192.168.1.10:11434/v1"
+      && has (envOf configured "api") "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
+      && has (envOf configured "api") "SIGNUPS_ENABLED" "false"
+      && has (envOf configured "api") "SIGNUP_ALLOWLIST" "@example.com"
+    ))
+    (expect "the API carries its settings and the web unit doesn't" (
+      has (envOf enabled "api") "SIGNUPS_ENABLED" "true"
+      && has (envOf enabled "api") "SECRET_STORE" "encrypted"
+      && !(envOf enabled "api" ? RAKAZO_LOCAL_MODELS)
+      && !(envOf enabled "web" ? SIGNUPS_ENABLED)
     ))
     (expect "extraSettings override the manifest's own variables" (
       has (envOf configured "web") "RAKAZO_HOST" "host.tailnet.ts.net"
       && has (envOf configured "api") "BETTER_AUTH_URL" "https://host.tailnet.ts.net"
       && has (envOf configured "api") "SANDBOX_IDLE_MS" "300000"
-      && (envOf configured "web").SANDBOX_IDLE_MS or "" == ""
+      && !(envOf configured "web" ? SANDBOX_IDLE_MS)
     ))
-    (expect "the worker never sees the auth or screen-proxy secrets" (
-      has (envOf enabled "worker") "BETTER_AUTH_SECRET" ""
-      && has (envOf enabled "worker") "SCREEN_PROXY_SECRET" ""
+    (expect "Compose-only values stay out of the host units" (
+      lib.all (
+        s:
+        !(envOf enabled s ? EMAIL_COPY_DIR)
+        && !(envOf enabled s ? RAKAZO_LOOPBACK_HOST)
+        && !(envOf enabled s ? INGRESS_UPSTREAM_URL)
+      ) [
+        "api"
+        "worker"
+      ]
     ))
-    (expect "only migrate gets the owner login; nobody gets a secret upstream doesn't give it" (
-      lib.all (s: has (envOf enabled s) "DATABASE_MIGRATION_URL" "") [ "postgres" "supervisor" "api" "worker" "web" ]
-      && !((envOf enabled "migrate") ? DATABASE_MIGRATION_URL)
-      && !((envOf enabled "api") ? DATABASE_URL)
-      && lib.all (s: has (envOf enabled s) "POSTGRES_APP_PASSWORD" "") names
-      && has (envOf enabled "api") "POSTGRES_PASSWORD" ""
-      && !((envOf enabled "postgres") ? POSTGRES_PASSWORD)
-      && !((envOf enabled "api") ? OPENROUTER_API_KEY)
-      && has (envOf enabled "web") "OPENROUTER_API_KEY" ""
-    ))
-    (expect "migrate is a one-shot that api requires and nothing upholds" (
-      (unit enabled "migrate").serviceConfig.Type == "oneshot"
-      && (unit enabled "migrate").serviceConfig.RemainAfterExit
-      && (unit enabled "migrate").serviceConfig.Restart == "no"
-      && lib.elem "docker-rakazo-migrate.service" (unit enabled "api").requires
-      && lib.elem "docker-rakazo-migrate.service" (unit enabled "api").after
-      && !(lib.elem "docker-rakazo-migrate.service" enabled.systemd.targets.rakazo.upholds)
-      && (container enabled "migrate").workdir == "/app/apps/api"
-    ))
-    (expect "upstream's new container options carry over" (
-      (container enabled "api").workdir == "/app/apps/api"
-      && (container enabled "worker").workdir == "/app/apps/worker"
-      && lib.elem "--add-host=host.docker.internal:host-gateway" (container enabled "api").extraOptions
-      && lib.elem "--health-start-period=2m" (container enabled "worker").extraOptions
-      && lib.elem "/var/lib/rakazo/webassets:/app/apps/web/asset-archive" (container enabled "web").volumes
-      && lib.elem "d /var/lib/rakazo/webassets 0700 1000 1000 -" enabled.systemd.tmpfiles.rules
-      # The module's own nftables table confines computers, which upstream's
-      # `auto` can't see.
-      && has (envOf enabled "supervisor") "SANDBOX_COMPUTER_EGRESS" "open"
+    (expect "services listen on loopback, on the configured ports" (
+      has (envOf enabled "api") "API_HOST" "127.0.0.1"
+      && has (envOf enabled "web") "WEB_HOST" "127.0.0.1"
+      && has (envOf enabled "supervisor") "SUPERVISOR_HOST" "127.0.0.1"
+      && has (envOf altPort "api") "API_PORT" "4321"
     ))
     (expect "the supervisor asks for the locked computer image and limits" (
       has (envOf enabled "supervisor") "RAKAZO_COMPUTER_IMAGE" (imageRefOf "computer")
       && has (envOf enabled "supervisor") "RAKAZO_COMPUTER_MEMORY" "1536m"
       && has (envOf enabled "supervisor") "DOCKER_SOCKET" "/var/run/docker.sock"
+      && has (envOf enabled "supervisor") "SANDBOX_COMPUTER_EGRESS" "open"
+      # Bot screens are published on loopback: the web server is a host process.
+      && has (envOf enabled "supervisor") "SANDBOX_SCREEN_NETWORK" "published"
     ))
-    (expect "secrets reach containers only from secretsFile" (
-      lib.all (service: (container enabled service).environmentFiles == [ secretsFile ]) names
-      && lib.all (service: (envOf enabled service).DATABASE_URL or "" == "") names
+    (expect "the services wait for their health checks inside the start job" (
+      lib.hasInfix "127.0.0.1:3100/health" (unit enabled "api").serviceConfig.ExecStartPost
+      && lib.hasInfix "127.0.0.1:5173/" (unit enabled "web").serviceConfig.ExecStartPost
+      && lib.hasInfix "127.0.0.1:7091/health" (unit enabled "supervisor").serviceConfig.ExecStartPost
+      && (unit enabled "migrate").serviceConfig.TimeoutStartSec == "30min"
+      && lib.all (s: (unit enabled s).serviceConfig.TimeoutStartSec == "330s") [
+        "api"
+        "web"
+        "supervisor"
+      ]
     ))
-    (expect "ports stay loopback-only" (
-      lib.elem "127.0.0.1:3100:3100" (container enabled "api").ports
-      && lib.elem "127.0.0.1:5173:5173" (container enabled "web").ports
-      && (container enabled "postgres").ports == [ ]
+    (expect "app data is a tmpfiles-owned host folder owned by the service user" (
+      lib.elem "d /var/lib/rakazo/appdata 0700 rakazo rakazo -" enabled.systemd.tmpfiles.rules
+      && lib.elem "Z /var/lib/rakazo/appdata - rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
-    (expect "the web and API ports follow the options" (
-      lib.elem "127.0.0.1:4321:3100" ((container (evalHost {
-        services.rakazo = {
-          enable = true;
-          apiPort = 4321;
-        };
-      }) "api").ports)
+    (expect "the web's asset archive is a writable folder bound over the read-only package's" (
+      lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo.package}/apps/web/asset-archive"
+        (unit enabled "web").serviceConfig.BindPaths
+      && lib.elem "d /var/lib/rakazo/webassets 0700 rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
-    (expect "nothing generates or derives secrets at boot; each container validates them first" (
-      !(enabled.systemd.services ? rakazo-env)
-      && lib.all (
-        service:
-        lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled service).preStart
-      ) names
+    (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
+      enabled.virtualisation.docker.autoPrune.enable
+      && enabled.virtualisation.docker.autoPrune.dates == "weekly"
+      && enabled.virtualisation.docker.autoPrune.flags == [ "--all" ]
+      && !enabled.virtualisation.docker.autoPrune.allVolumes.enable
+      && !(lib.elem "--volumes" enabled.virtualisation.docker.autoPrune.flags)
+    ))
+    (expect "a lock/upstream commit mismatch fails naming both commits" (
+      lib.any (
+        m: lib.hasInfix "commit ${imageLock.rev} but" m && lib.hasInfix "upstream is at ${otherCommit}" m
+      ) (failedAssertions revMismatch)
+    ))
+    (expect "the computer image is a plain package that can be swapped" (
+      swapped.services.rakazo.images.computer.name == "fake-computer-image"
+      && evaluates swapped != ""
     ))
     (expect "secretsFile is required" (!(builtins.tryEval (evaluates noSecretsFile)).success))
     (expect "the bridges read agenix keys and generate none" (
@@ -354,89 +348,10 @@ let
       && evaluates bridgesWithKeys != ""
       && lib.any (lib.hasInfix "beeperBridge.keyFile") (failedAssertions bridgeWithoutKey)
     ))
-    (expect "rakazo-networks pins both fixed subnets and marks data internal" (
-      let
-        script = builtins.readFile enabled.systemd.services.rakazo-networks.serviceConfig.ExecStart;
-      in
-      lib.hasInfix "172.29.0.0/24" script
-      && lib.hasInfix "172.29.1.0/24" script
-      && lib.hasInfix "--internal" script
-      && lib.hasInfix "exists as" script
-    ))
-    (expect "the computer image is loaded before the supervisor and after every prune" (
+    (expect "the computer image loads before the supervisor and after every prune" (
       lib.elem "docker-prune.service" enabled.systemd.services.rakazo-computer-image.wantedBy
-      && lib.elem "docker-rakazo-supervisor.service" enabled.systemd.services.rakazo-computer-image.before
-      && lib.elem "rakazo-computer-image.service" (
-        enabled.systemd.services."docker-rakazo-supervisor".after
-      )
-      && lib.hasInfix "rakazo-computer-image" (
-        enabled.systemd.services.rakazo-computer-image.serviceConfig.ExecStart
-      )
-    ))
-    (expect "app data is a tmpfiles-owned host folder bind-mounted at /data; no chown container" (
-      lib.elem "d /var/lib/rakazo/appdata 0700 1000 1000 -" enabled.systemd.tmpfiles.rules
-      && lib.elem "Z /var/lib/rakazo/appdata - 1000 1000 -" enabled.systemd.tmpfiles.rules
-      && lib.all (s: lib.elem "/var/lib/rakazo/appdata:/data" (container enabled s).volumes) [
-        "supervisor"
-        "api"
-        "worker"
-      ]
-      && !(lib.hasInfix "chown" enabled.systemd.services."docker-rakazo-supervisor".preStart)
-
-    ))
-    (expect "every container with a health check waits inside its start job; web waits for the UI" (
-      lib.all (
-        s:
-        let
-          sc = enabled.systemd.services."docker-rakazo-${s}".serviceConfig;
-        in
-        if s == "migrate" then
-          !(sc ? ExecStartPost)
-        else if s == "web" then
-          lib.hasInfix "127.0.0.1:5173/" (builtins.readFile sc.ExecStartPost)
-        else
-          lib.hasInfix "rakazo-wait-healthy rakazo-${s}" sc.ExecStartPost
-      ) names
-      && lib.all (
-        s:
-        enabled.systemd.services."docker-rakazo-${s}".serviceConfig.TimeoutStartSec
-        == (if s == "migrate" then "30min" else "330s")
-      ) names
-    ))
-    (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
-      enabled.virtualisation.docker.autoPrune.enable
-      && enabled.virtualisation.docker.autoPrune.dates == "weekly"
-      && enabled.virtualisation.docker.autoPrune.flags == [ "--all" ]
-      && !enabled.virtualisation.docker.autoPrune.allVolumes.enable
-      && !(lib.elem "--volumes" enabled.virtualisation.docker.autoPrune.flags)
-    ))
-    (expect "the old Compose unit is gone" (
-      !(enabled.systemd.services ? rakazo)
-      && !(enabled.systemd.services ? rakazo-prepare)
-      && !(builtins.tryEval (enabled.services.rakazo.composeFile or "missing")).success
-    ))
-    (expect "removed options fail naming their replacement" (
-      let
-        mentions = config: fragment: lib.any (m: lib.hasInfix fragment m) (failedAssertions config);
-      in
-      mentions staleComposeFile "no longer has any effect"
-      && mentions staleComposeFile "composeFile"
-      && mentions staleImageTag "services.rakazo.images"
-      && mentions staleImageTag "image-lock"
-      && mentions staleComputerImageTag "computerImageTag"
-      && mentions staleOpenrouterKeyFile "OPENROUTER_API_KEY"
-      && mentions staleOpenrouterKeyFile "secretsFile"
-      && mentions staleBusybox "tmpfiles"
-    ))
-    (expect "a lock/upstream commit mismatch fails naming both commits" (
-      lib.any (
-        m: lib.hasInfix "commit ${imageLock.rev} but" m && lib.hasInfix "upstream is at ${otherCommit}" m
-      ) (failedAssertions revMismatch)
-    ))
-    (expect "image options are plain packages that can be swapped" (
-      swapped.services.rakazo.images.app.name == "fake-app-image"
-      && (container swapped "supervisor").imageFile == swapped.services.rakazo.images.app
-      && evaluates swapped != ""
+      && lib.elem "rakazo-supervisor.service" enabled.systemd.services.rakazo-computer-image.before
+      && lib.hasInfix "rakazo-computer-image" enabled.systemd.services.rakazo-computer-image.serviceConfig.ExecStart
     ))
     (expect "bot networks come from the pool and the firewall confines them" (
       daemon.default-address-pools == [

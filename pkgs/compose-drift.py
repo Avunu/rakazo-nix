@@ -170,8 +170,9 @@ def normalize(compose, manifest, refs, overrides):
             "ignoredDependsOn": {d: c for d, c in deps.items() if d in ignored},
             "securityOptions": as_list(svc.get("security_opt")),
             "capDrop": as_list(svc.get("cap_drop")),
-            "pidsLimit": None if "pids_limit" not in svc else str(svc["pids_limit"]),
-            "memLimit": svc.get("mem_limit"),
+            # Upstream writes these with ${VAR:-default}; the manifest records the default.
+            "pidsLimit": None if "pids_limit" not in svc else interpolate(str(svc["pids_limit"]), overrides),
+            "memLimit": None if "mem_limit" not in svc else interpolate(str(svc["mem_limit"]), overrides),
         }
     top = {
         "volumes": sorted(declared),

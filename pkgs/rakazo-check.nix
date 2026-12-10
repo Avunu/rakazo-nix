@@ -3,16 +3,20 @@
   coreutils,
   curl,
   findutils,
+  gawk,
+  gnugrep,
+  iproute2,
   jq,
   rakazo-secrets,
+  systemd,
   # What the module configured; each can be overridden with an environment
   # variable of the same meaning (see the top of the script).
   secretsFile ? "/run/agenix/rakazo.env",
   webPort ? 5173,
   apiPort ? 3100,
-  # JSON from pkgs/expected-images.nix: which image each container should
-  # run, and the layers of each locked image. Null skips the image check.
-  expectedImages ? null,
+  # The bot computer image the module loads into Docker, by the name the supervisor
+  # starts bots from.
+  computerRef,
   backupDir ? "/var/backups/rakazo",
   # The Beeper bridge on loopback; empty means it's off and the check is skipped.
   beeperBridgeUrl ? "",
@@ -31,15 +35,18 @@ writeShellApplication {
     coreutils
     curl
     findutils
+    gawk
+    gnugrep
+    iproute2
     jq
     rakazo-secrets
+    systemd
   ];
   text = ''
     socket=''${RAKAZO_DOCKER_SOCKET:-/run/docker.sock}
     secrets=''${RAKAZO_CHECK_SECRETS_FILE:-${secretsFile}}
     web_url=''${RAKAZO_CHECK_WEB_URL:-http://127.0.0.1:${toString webPort}}
     api_url=''${RAKAZO_CHECK_API_URL:-http://127.0.0.1:${toString apiPort}}
-    expected=''${RAKAZO_CHECK_EXPECTED_IMAGES-${if expectedImages == null then "" else expectedImages}}
     # Empty means backups are off and the check is skipped.
     backup_dir=''${RAKAZO_CHECK_BACKUP_DIR-${backupDir}}
     bridge_url=''${RAKAZO_CHECK_BRIDGE_URL-${beeperBridgeUrl}}
@@ -55,8 +62,9 @@ writeShellApplication {
     desktop_user=${if beeperDesktopService && beeperDesktopUser != null then beeperDesktopUser else ""}
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
 
-    # The long-running services; each container is named rakazo-<service>.
-    services=(postgres supervisor api worker web)
+    # The services the module runs, as systemd units. The one-shot migration is
+    # active once it has exited 0, and the others must be running.
+    units=(postgresql.service rakazo-migrate.service rakazo-api.service rakazo-worker.service rakazo-web.service rakazo-supervisor.service)
 
     ok() { printf 'ok    %-8s %s\n' "$1" "$2"; }
     warn() {
@@ -120,58 +128,30 @@ writeShellApplication {
       ok secrets "$secrets is root-only (run with sudo to also check each secret is set)"
     }
 
-    containers=""
-    load_containers() {
-      containers=$(docker_get --get http://docker/containers/json --data-urlencode all=1 \
-        --data-urlencode "filters={\"name\":[\"rakazo-\"]}") ||
-        fail stack "could not list containers from Docker" "check 'systemctl status docker.service'"
-    }
-
-    # container <service>: the container named rakazo-<service>, or nothing.
-    container() {
-      jq -c --arg s "rakazo-$1" \
-        '[.[] | select(.Names | index("/" + $s))] | last // empty' \
-        <<<"$containers"
-    }
-
     check_stack() {
-      local service c state status exposed
+      local unit state exposed what="loopback only"
+      # Without systemd running (a container, the Nix build), the units are not checked.
       if [ -d /run/systemd/system ]; then
         systemctl is-active --quiet rakazo.target ||
           fail stack "rakazo.target is not active" \
-            "check 'systemctl status rakazo.target' and 'journalctl -u docker-rakazo-api'"
+            "check 'systemctl status rakazo.target', then 'sudo rakazo logs rakazo-api'"
+        for unit in "''${units[@]}"; do
+          state=$(systemctl is-active "$unit" 2>/dev/null) || true
+          if [ "$state" != active ]; then
+            fail stack "$unit is ''${state:-unknown}" \
+              "read 'sudo rakazo logs ''${unit%.service}', then 'sudo systemctl restart rakazo.target'"
+          fi
+        done
+        what="''${units[*]} running, rakazo.target active, $what"
       fi
-      load_containers
-      for service in "''${services[@]}"; do
-        c=$(container "$service")
-        if [ -z "$c" ]; then
-          fail stack "the $service container does not exist" \
-            "start the stack with 'sudo systemctl start rakazo.target', then read 'journalctl -u docker-rakazo-$service'"
-        fi
-        state=$(jq -r .State <<<"$c")
-        status=$(jq -r .Status <<<"$c")
-        if [ "$state" != running ]; then
-          fail stack "$service is $state ($status)" \
-            "read 'sudo rakazo logs $service', then 'sudo systemctl restart rakazo.target'"
-        fi
-        case $status in
-          *"(unhealthy)"*)
-            fail stack "$service is running but failing its health check ($status)" \
-              "read 'sudo rakazo logs $service'"
-            ;;
-          *"(health: starting)"*)
-            fail stack "$service is still starting ($status)" \
-              "wait a minute and run rakazo-check again; if it stays, read 'sudo rakazo logs $service'"
-            ;;
-        esac
-      done
-      exposed=$(jq -r '[.[] | .Ports[]? | select(.PublicPort != null and .IP != "127.0.0.1" and .IP != "::1")
-        | "\(.IP):\(.PublicPort)"] | unique | join(", ")' <<<"$containers")
+      # Only loopback may listen: the database and the services' own ports.
+      exposed=$(ss -Htln 2>/dev/null | awk '{print $4}' |
+        grep -E '^(0\.0\.0\.0|\*|\[::\]):(5432|3100|5173|7091)$' || true)
       if [ -n "$exposed" ]; then
-        fail stack "a container is published on a non-loopback address ($exposed)" \
-          "check the module's ports; Rakazo must only listen on 127.0.0.1"
+        fail stack "a Rakazo port listens on a non-loopback address ($(echo "$exposed" | paste -sd, -))" \
+          "check services.rakazo's ports and the database's listen_addresses; Rakazo must only listen on 127.0.0.1"
       fi
-      ok stack "''${services[*]} running and healthy, rakazo.target active, loopback only"
+      ok stack "$what"
     }
 
     check_health() {
@@ -187,46 +167,19 @@ writeShellApplication {
       if ! health=$(curl -fsS --max-time 10 "$web_url/api/auth/ok" 2>/dev/null) ||
         ! jq -e '.ok == true' <<<"$health" >/dev/null; then
         fail health "the web UI is up but can't reach the API through its proxy ($web_url/api/auth/ok)" \
-          "check that api and web share the rakazo_app network: 'sudo docker inspect rakazo-api', then 'sudo rakazo logs web'"
+          "check that web reaches the API: 'sudo rakazo logs rakazo-web', and that API_PROXY_TARGET points at $api_url"
       fi
       ok health "web UI answers at $web_url, reaches the API, and the API reports ok"
     }
 
-    # layers_of <image id or ref>: the layer fingerprints Docker reports for a
-    # loaded image. They match the locked tarball's under both Docker image
-    # stores; the image ID itself does not (the containerd store derives it
-    # from the manifest it builds while loading).
-    layers_of() {
-      docker_get "http://docker/images/$1/json" 2>/dev/null | jq -c '.RootFS.Layers'
-    }
-
-    check_images() {
-      local service key want got c id digest ref
-      if [ -z "$expected" ]; then
-        warn images "no pinned images configured, so the running digests were not checked"           "run the rakazo-check that services.rakazo installs"
-        return 0
+    # The bot computer image is loaded from the Nix store under the name the
+    # supervisor starts bots from. Its digest is what the image lock pins.
+    check_computer_image() {
+      if ! docker_get "http://docker/images/${computerRef}/json" >/dev/null 2>&1; then
+        fail images "the bot computer image ${computerRef} is not loaded in Docker" \
+          "sudo systemctl restart rakazo-computer-image, then 'sudo systemctl restart rakazo-supervisor'"
       fi
-      for service in "''${services[@]}"; do
-        key=$(jq -r --arg s "$service" '.containers[$s]' "$expected")
-        want=$(jq -c --arg k "$key" '.images[$k].layers' "$expected")
-        digest=$(jq -r --arg k "$key" '.images[$k].digest' "$expected")
-        c=$(container "$service")
-        id=$(jq -r '.ImageID // ""' <<<"$c")
-        got=$(layers_of "$id") || got=""
-        if [ "$got" != "$want" ]; then
-          fail images "$service runs image ''${id:-unknown}, not the locked $key image $digest"             "sudo systemctl restart rakazo.target (the units reload the locked images from the Nix store)"
-        fi
-      done
-      ref=$(jq -r '.images.computer.ref' "$expected")
-      digest=$(jq -r '.images.computer.digest' "$expected")
-      want=$(jq -c '.images.computer.layers' "$expected")
-      if ! got=$(layers_of "$ref") || [ -z "$got" ]; then
-        fail images "the computer image $ref is not loaded in Docker"           "sudo systemctl restart rakazo-computer-image, or the whole stack with 'sudo systemctl restart rakazo.target'"
-      fi
-      if [ "$got" != "$want" ]; then
-        fail images "the computer image $ref is not the locked one ($digest)"           "sudo systemctl restart rakazo-computer-image, or the whole stack with 'sudo systemctl restart rakazo.target'"
-      fi
-      ok images "every container and the computer image match the digests in the lock"
+      ok images "the bot computer image is loaded (${computerRef})"
     }
 
     check_backups() {
@@ -316,7 +269,7 @@ writeShellApplication {
     check_secrets
     check_stack
     check_health
-    check_images
+    check_computer_image
     check_backups
     check_beeper_desktop
     check_beeper

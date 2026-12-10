@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "flake-parts": {
+      "inputs": {
+        "nixpkgs-lib": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796169493,
+        "narHash": "sha256-Ljl9I/IJyDOIfWQtXod8f81JnDgc4HoveQrobekrtX4=",
+        "owner": "hercules-ci",
+        "repo": "flake-parts",
+        "rev": "63bf28d1422cb81de4e64a29cb4c7b92ca5d97fc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hercules-ci",
+        "repo": "flake-parts",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793110635,
@@ -16,25 +36,69 @@
         "type": "github"
       }
     },
+    "pnpm2nix": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1784968304,
+        "narHash": "sha256-NPXKyp40QNCk9r6kavSwqi/zv7OcLgrSRtPmHW+e74w=",
+        "owner": "FliegendeWurst",
+        "repo": "pnpm2nix-nzbr",
+        "rev": "9b15300b711a50bb96e553b66aad5cad94df9c7e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "FliegendeWurst",
+        "repo": "pnpm2nix-nzbr",
+        "type": "github"
+      }
+    },
+    "python-devops-nix": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796831094,
+        "narHash": "sha256-wy6hU6G+zpOTXla+X6k4LptwP2W3OUkPn56S7+mDs8Q=",
+        "owner": "Avunu",
+        "repo": "python-devops-nix",
+        "rev": "b6ca2e6978ff985d743ab95bfe0c838e2a253eb7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Avunu",
+        "ref": "release",
+        "repo": "python-devops-nix",
+        "type": "github"
+      }
+    },
     "rakazo": {
       "flake": false,
       "locked": {
-        "lastModified": 1793567540,
-        "narHash": "sha256-5xF+iRLDn64hTqYJEj22gRDS5WebIASIEULN4wlDUUg=",
+        "lastModified": 1796877468,
+        "narHash": "sha256-Nx3dT2hJWRNtQ5f2Kfgjv+BqV6XFaHH/B+J/R9d0TzY=",
         "owner": "elie222",
         "repo": "rakazo",
-        "rev": "a0fb9c1677fa512f2d3038ca17f1c3558d646490",
+        "rev": "22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
         "type": "github"
       },
       "original": {
         "owner": "elie222",
         "repo": "rakazo",
+        "rev": "22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
+        "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
+        "pnpm2nix": "pnpm2nix",
+        "python-devops-nix": "python-devops-nix",
         "rakazo": "rakazo"
       }
     }

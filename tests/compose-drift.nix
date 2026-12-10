@@ -48,11 +48,13 @@ runCommand "compose-drift-test"
     # Postgres is pinned by digest upstream; the lock has to follow it
     mutate changed-digest 's/e17e86066e5e/000000000000/' \
       '^postgres$' 'image: the lock pins postgres:16@sha256:e17e'
-    # a new dependency on an ignored service
-    mutate new-ignored-dependency '/^  web:$/,$ s/^    depends_on:$/    depends_on:\n      data-init:\n        condition: service_completed_successfully/' \
-      '^web$' 'ignoredDependsOn'
+    # a new dependency on an ignored service (migrate's section only: later
+    # services have depends_on blocks of other shapes)
+    mutate new-ignored-dependency '/^  migrate:$/,/^  api:$/ s/^    depends_on:$/    depends_on:\n      data-init:\n        condition: service_completed_successfully/' \
+      '^migrate$' 'ignoredDependsOn'
     # a changed limit
-    mutate changed-limit 's/mem_limit: 1536m/mem_limit: 3g/' '^api$' 'memLimit'
+    # (api's limit is a variable with a default; the default is what changes)
+    mutate changed-limit 's/RAKAZO_API_MEMORY_LIMIT:-1536m/RAKAZO_API_MEMORY_LIMIT:-3g/' '^api$' 'memLimit'
 
     touch $out
   ''

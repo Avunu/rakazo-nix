@@ -2,15 +2,20 @@
 # secrets file with `rakazo-secrets generate` before anything reads it, so
 # the values are random at boot and never in the Nix store, and points
 # `services.rakazo.secretsFile` at it. Bridge keys are made the same way.
-{
-  lib,
-  pkgs,
-  config,
-  ...
-}:
+{ pkgs, ... }:
 let
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
   dir = "/var/lib/rakazo-test-secrets";
+  # The units that read the secrets file, before any of them starts.
+  readers = [
+    "rakazo-secrets-valid"
+    "rakazo-db-password"
+    "rakazo-migrate"
+    "rakazo-api"
+    "rakazo-worker"
+    "rakazo-web"
+    "rakazo-supervisor"
+  ];
 in
 {
   services.rakazo = {
@@ -27,8 +32,7 @@ in
       "beeper-bridge.service"
       "lifeos-bridge.service"
     ]
-    ++ map (s: "docker-${s}.service") (lib.attrNames config.virtualisation.oci-containers.containers);
-    requiredBy = map (s: "docker-${s}.service") (lib.attrNames config.virtualisation.oci-containers.containers);
+    ++ map (s: "${s}.service") readers;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;

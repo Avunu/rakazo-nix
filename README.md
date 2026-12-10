@@ -3,34 +3,35 @@
 A NixOS module that runs [Rakazo](https://github.com/elie222/rakazo) on this machine.
 
 Rakazo is an AI-agent app. It has an API, a background worker, a Postgres database, a web UI and a
-"supervisor" that starts a Linux desktop (a "computer") in its own container for each bot. Upstream
-ships it as a Docker Compose stack: one file that describes all those containers and how they
-connect. This module runs the same services as NixOS containers (`virtualisation.oci-containers`
-on real Docker), one systemd unit each, all grouped under `rakazo.target`:
+"supervisor" that starts a Linux desktop (a "computer") for each bot. This module runs those services
+as native systemd units on the host, grouped under `rakazo.target`. The server is built from
+Rakazo's pnpm lock, and Postgres is NixOS's own PostgreSQL 16. Docker is still needed, but only for
+the bot computers: the supervisor starts each one as a Docker container. Nothing else runs in Docker.
 
-- **Real Docker.** Rakazo needs Docker Engine 26 or newer. Enabling the module swaps Podman's
+- **Real Docker.** Bot computers need Docker Engine 26 or newer. Enabling the module swaps Podman's
   Docker stand-in for real Docker. Podman keeps working for distrobox.
-- **Pinned bytes.** Every image is pinned by its content digest (a hash of the image itself, not a
-  tag that can be re-pushed) in `image-lock.json` in this repo. Nix downloads the images when the
-  system is *built*, so a failed download fails the build and never touches the running stack.
-- **Rollback from the Nix store.** The images live in `/nix/store`, so going back a generation
-  brings back the previous images without a registry.
-- **Upstream changes can't slip in.** The translation from upstream's Compose file to Nix is one
-  file, `modules/manifest.nix`. `nix flake check` fails if the pinned upstream Compose file says
-  something else, and `rakazo-update` refuses to move the pin to a commit that does.
+- **Pinned commit.** The server is built from Rakazo's pnpm lock at the commit pinned in `flake.nix`.
+  The bot computer image is pinned by its content digest (a hash of the image itself, not a tag that
+  can be re-pushed) in `image-lock.json`. Nix fetches it when the system is *built*, so a failed
+  download fails the build and never touches the running stack.
+- **Rollback from the Nix store.** The server and the bot computer image live in `/nix/store`, so
+  going back a generation brings back the previous ones without a registry.
+- **Upstream changes can't slip in.** `modules/manifest.nix` records the environment each upstream
+  service reads, taken from upstream's Compose file at the pinned commit. `nix flake check` fails if
+  that file says something else, and `rakazo-update` refuses to move the pin to a commit that does.
 - **Secrets stay out of Nix.** Everything in your NixOS config ends up in `/nix/store`, which any
   user can read. So secrets live in your config *encrypted* (with agenix), and are decrypted at
   boot into a file only root can read. The module never generates a secret itself.
-- **Loopback only.** The web UI is at <http://127.0.0.1:5173>. Nothing is reachable from the
-  network unless you put it on your tailnet yourself (see
-  [Reaching it from your tailnet](#reaching-it-from-your-tailnet)).
+- **Loopback only.** The web UI is at <http://127.0.0.1:5173>. Postgres and every Rakazo service
+  listen on loopback only. Nothing is reachable from the network unless you put it on your tailnet
+  yourself (see [Reaching it from your tailnet](#reaching-it-from-your-tailnet)).
 
 ## Install
 
-Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input
-in its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input
-or a `rakazo-nixos.inputs.rakazo.follows` line. If you have them from an older version of this
-module, delete both.
+Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input in
+its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input or a
+`rakazo-nixos.inputs.rakazo.follows` line. Leave `services.rakazo.upstream` and `services.rakazo.package` to the flake. The
+module refuses to build if the upstream commit differs from `image-lock.json`.
 
 ```nix
 inputs = {
@@ -46,22 +47,17 @@ imports = [ inputs.rakazo-nixos.nixosModules.rakazo ];
 
 services.rakazo = {
   enable = true;
-  dockerUsers = [ "alice" ]; # may run `docker` without sudo
+  dockerUsers = [ "your-user" ]; # may run `docker` without sudo
   secretsFile = config.age.secrets.rakazo-env.path; # see Secrets below
 };
 ```
 
-`secretsFile` is required, so set up [Secrets](#secrets) first. Rebuild (`sudo nixos-rebuild switch`), then run `rakazo-check`. Open <http://127.0.0.1:5173> and
-register. **The first person to register becomes the owner of the whole install**, so do that
-yourself, right away.
+`secretsFile` is required, so set up [Secrets](#secrets) first. Rebuild (`sudo nixos-rebuild switch`),
+then run `rakazo-check`. Open <http://127.0.0.1:5173> and register. **The first person to register
+becomes the owner of the whole install**, so do that yourself, right away.
 
-The build downloads several GB of images into the Nix store, and the first start loads them into
-Docker, so allow a few minutes.
-
-If you are moving from the older Compose-based module: the first switch stops the old stack
-(without deleting volumes) and starts the new containers on the same `rakazo_pgdata` volume. App data
-now lives in a folder instead of the `rakazo_appdata` volume; move it once as
-[Moving app data to a host folder](#moving-app-data-to-a-host-folder) says.
+The first build takes a while: it compiles the server from its pnpm lock and fetches the bot computer
+image. The first start loads that image into Docker.
 
 ### Reaching it from your tailnet
 
@@ -86,35 +82,38 @@ and the API logs `Invalid origin: http://127.0.0.1:5173` with a 403.
 
 | Command | What it does |
 | --- | --- |
-| `rakazo-check` | Checks every layer and names the first thing that's wrong. Exits non-zero on failure. |
-| `systemctl status rakazo.target` | Whether the stack started. It is active only once every container is healthy and the web UI answers. |
-| `sudo rakazo ps` | The stack's containers and their status. |
-| `sudo rakazo logs -f api` | Follow one service's logs (`api`, `worker`, `web`, `supervisor`, `postgres`). |
-| `sudo rakazo exec postgres pg_isready` | Run a command inside a service's container. Add `-i` to pipe input in, `-it` for a shell. |
-| `sudo systemctl restart rakazo.target` | Stop and start the stack. Stopping never deletes data. |
+| `rakazo-check` | Checks Docker, the secrets file, the units, the health URLs, the bot computer image, backups and Beeper, and names the first thing that's wrong. Exits non-zero on failure. |
+| `rakazo status` | The state of `rakazo.target` and every `rakazo-*` unit. |
+| `sudo rakazo logs [-f] <service>` | A service's log. Services: `migrate`, `api`, `worker`, `web`, `supervisor`. For Postgres, use `journalctl -u postgresql`. |
+| `sudo systemctl restart rakazo.target` | Restart the stack. Stopping never deletes data. |
 
-Each service is also its own unit, `docker-rakazo-<service>.service`, so
-`journalctl -u docker-rakazo-api` shows why one failed to start. `rakazo` needs sudo because it
-talks to Docker with the stack's powers.
+Each service is also its own unit: `rakazo-migrate`, `rakazo-api`, `rakazo-worker`, `rakazo-web`,
+`rakazo-supervisor`, and `postgresql`. `journalctl -u rakazo-api` shows why one failed to start.
+
+`rakazo.target` does not wait for its services, so it can report active while one is still starting.
+`rakazo-check` is the real test.
 
 ### What `rakazo-check` checks
 
 It runs these in order and stops at the first failure:
 
-1. **docker**: Docker is running and speaks API 1.45 or newer (not Podman).
-2. **secrets**: the decrypted secrets file exists, belongs to root, and nobody else can read it.
-   With sudo, it also runs `rakazo-secrets validate`: every secret is set and `DATABASE_URL` matches
-   the Postgres password.
-3. **stack**: `rakazo.target` is active; `postgres`, `supervisor`, `api`, `worker` and `web` are
-   running and healthy; and no port is open beyond 127.0.0.1.
-4. **health**: the web UI answers, and the API's `/health` reports ok.
-5. **images**: each container, and the computer image the supervisor starts bots from, runs the
-   bytes the lock pins. It compares the image's layers with the ones in the locked tarball, so a
-   re-pushed tag can't pass. On a mismatch it names the container and suggests
-   `systemctl restart rakazo.target`.
+1. **docker**: Docker is running, speaks API 1.45 (Engine 26) or newer, and the socket is Docker's,
+   not Podman's.
+2. **secrets**: the secrets file exists and is root-only. With sudo, it also runs
+   `rakazo-secrets validate`: every secret is set, the database URLs match the passwords, and the
+   two passwords differ.
+3. **stack**: `rakazo.target` is active, and `postgresql`, `rakazo-migrate`, `rakazo-api`,
+   `rakazo-worker`, `rakazo-web` and `rakazo-supervisor` are active. No Rakazo port (5432, 3100, 5173,
+   7091) listens beyond loopback.
+4. **health**: the web UI answers, the API's `/health` reports ok, and the web UI reaches the API
+   through its own proxy.
+5. **images**: the bot computer image is loaded in Docker under the name the supervisor starts bots
+   from. The check looks the image up by name; it does not compare digests.
 6. **backups**: the newest backup is less than two days old. This one only warns.
-7. **beeper** (only with `beeperBridge.enable`): the bridge service is running and Beeper Desktop
-   answers. With sudo, the bridge's `/health` also proves the token is active and read-only.
+7. **beeper** (only with `beeperBridge.enable`): the `beeper-bridge` service is running and Beeper
+   Desktop answers. With sudo, the bridge's `/health` also proves the token is active and read-only.
+   If `beeperBridge.desktop.enable` is set, a warning says when Beeper Desktop's user service is not
+   running.
 
 Each failure prints a `next:` line saying what to try.
 
@@ -122,31 +121,31 @@ Each failure prints a `next:` line saying what to try.
 
 Every secret comes from one env file, `services.rakazo.secretsFile`. You keep it in your NixOS
 config encrypted with [agenix](https://github.com/ryantm/agenix) (a tool that encrypts files to SSH
-keys and decrypts them at boot), the same way another-server does. It holds:
+keys and decrypts them at boot). It holds:
 
 | Variable | What it is |
 | --- | --- |
 | `POSTGRES_PASSWORD` | The database owner's password (hex, so it fits in a URL). |
 | `POSTGRES_APP_PASSWORD` | The password of `rakazo_app`, the app's own login. Row-level security applies to it, so code in the API or worker can't read another space's rows. |
-| `DATABASE_URL` | `postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@postgres:5432/rakazo`, the app's login. |
-| `DATABASE_MIGRATION_URL` | `postgres://rakazo:<POSTGRES_PASSWORD>@postgres:5432/rakazo`, the owner's login, which only the one-shot `migrate` container gets. |
+| `DATABASE_URL` | `postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@127.0.0.1:5432/rakazo`, the app's login. |
+| `DATABASE_MIGRATION_URL` | `postgres://rakazo:<POSTGRES_PASSWORD>@127.0.0.1:5432/rakazo`, the owner's login, which only the migration unit gets. |
 | `BETTER_AUTH_SECRET`, `SCREEN_PROXY_SECRET`, `SANDBOX_SUPERVISOR_TOKEN` | Random keys for sign-in, the bot screen proxy and the supervisor. |
 | `ENCRYPTION_KEY` | 64 hex characters. Encrypts the credentials Rakazo stores. |
-| `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`, ... | Optional provider keys. (This replaces the old `openrouterKeyFile` option.) |
+| `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`, ... | Optional provider keys. |
 
 The two URLs are written out because Nix can't build them without putting a password in the store.
-`rakazo-secrets generate` writes them for you.
+`rakazo-secrets generate` writes them for you, and rewrites them if they don't match the passwords.
 
-**Each container gets only what upstream gives it.** The one file goes to every container, but any
-secret a container doesn't read is set to empty there. So only `migrate` sees the owner login,
-only `postgres` sees `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`. This
-works from upstream's variable names: a key upstream doesn't list anywhere reaches every container,
-so don't put unrelated secrets in this file.
+**Each service gets only what it reads.** `rakazo-env` passes a unit only the names that
+`modules/manifest.nix` lists for its service. A name no service lists is never passed to any unit.
+So only `rakazo-migrate` gets the owner login, only the owner password step (which runs as
+`postgres`) gets `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`.
 
-The module never writes this file. Before each container starts, `rakazo-secrets validate` checks
-it: owned by root, not readable by group or others, every secret set, `ENCRYPTION_KEY` 64 hex,
-both URLs matching their passwords, and the two passwords different. If anything is wrong the container doesn't start, and the
-file is left exactly as it was. `journalctl -u docker-rakazo-api` says which secret is the problem.
+The module never writes this file. Before the services that read it start, `rakazo-secrets validate`
+checks it: owned by root, not readable by group or others, every secret set, `ENCRYPTION_KEY` 64 hex,
+both URLs matching their passwords, and the two passwords different. If anything is wrong, the units
+that need the file don't start, and the file is left exactly as it was.
+`sudo journalctl -u rakazo-secrets-valid` says which secret is the problem.
 
 > **Never lose `ENCRYPTION_KEY`.** It encrypts the credentials Rakazo stores (API keys you connect,
 > bot secrets) and, with content encryption on (upstream's default), chat messages, memory and
@@ -156,13 +155,13 @@ file is left exactly as it was. `journalctl -u docker-rakazo-api` says which sec
 ### Setting up agenix in `/etc/nixos`
 
 The decrypting key is this machine's SSH host key (`/etc/ssh/ssh_host_ed25519_key`), which is
-agenix's default. On a workstation that means nothing new to create or back up. (another-server uses
-`/etc/agenix/key` instead, because its key has to be shipped to a server built somewhere else.) Your
-own SSH key is a second recipient, so you can edit the secrets and re-encrypt them if the machine is
-ever reinstalled with a new host key.
+agenix's default. On a workstation that means nothing new to create or back up. (A machine that is
+built somewhere else can use `/etc/agenix/key` instead, because its key has to be shipped to it.)
+Your own SSH key is a second recipient, so you can edit the secrets and re-encrypt them if the
+machine is ever reinstalled with a new host key.
 
 1. Add the input to `/etc/nixos/flake.nix`. Skip this step and the `imports` line in step 4 if
-   your config already imports agenix (`my-workstation-module` does; a second copy fails with
+   your config already imports agenix (many configs do; a second copy fails with
    "`age.identityPaths` is already declared"):
 
    ```nix
@@ -175,8 +174,8 @@ ever reinstalled with a new host key.
    ```nix
    let
      host = "ssh-ed25519 AAAA..."; # cat /etc/ssh/ssh_host_ed25519_key.pub
-     alice = "ssh-ed25519 AAAA..."; # cat ~/.ssh/id_ed25519.pub
-     both = [ host alice ];
+     you = "ssh-ed25519 AAAA..."; # cat ~/.ssh/id_ed25519.pub
+     both = [ host you ];
    in
    {
      "rakazo.env.age".publicKeys = both;
@@ -184,17 +183,16 @@ ever reinstalled with a new host key.
    }
    ```
 
-3. Write the env file and encrypt it. `rakazo-secrets generate` fills in every missing secret and
-   the `DATABASE_URL`, and never changes a value that's already there:
+3. Write the env file and encrypt it. From a checkout of this repo, `rakazo-secrets generate` fills in
+   every missing secret and the database URLs, and never changes a value that's already there:
 
    ```sh
    cd /etc/nixos/secrets
-   # A brand-new install starts from an empty file. To move a running host, start from
-   # its current secrets instead (see the next section), so nothing changes.
-   nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env
+   # A new install starts from an empty file.
+   nix run <checkout>#rakazo-secrets -- generate ~/rakazo.env
    EDITOR="cp $HOME/rakazo.env" nix run github:ryantm/agenix -- -e rakazo.env.age
    shred -u ~/rakazo.env
-   # Bridge keys: any random string. Keep the old one if Rakazo already uses it.
+   # Bridge keys: any random string.
    openssl rand -hex 32 >~/bridge.key
    EDITOR="cp $HOME/bridge.key" nix run github:ryantm/agenix -- -e beeper-bridge-key.age
    shred -u ~/bridge.key
@@ -216,59 +214,23 @@ ever reinstalled with a new host key.
    ```
 
    agenix decrypts each file to `/run/agenix/<name>`, root-only, while the system activates, so it's
-   there before any container starts.
-
-### Moving a running host to agenix
-
-The old module generated `/var/lib/rakazo/secrets.env` and the bridge keys on the machine. **Carry
-those exact values over.** A new `ENCRYPTION_KEY` makes stored credentials unreadable, and a new
-`POSTGRES_PASSWORD` doesn't match the password already inside the database.
-
-```sh
-sudo systemctl start rakazo-backup                              # a backup first
-sudo install -m 600 -o "$USER" /var/lib/rakazo/secrets.env ~/rakazo.env
-nix run ~/Dev/rakazo-nixos#rakazo-secrets -- generate ~/rakazo.env   # adds POSTGRES_APP_PASSWORD and the URLs
-sudo install -m 600 -o "$USER" /var/lib/rakazo/beeper-bridge.key ~/bridge.key
-```
-
-If you used `openrouterKeyFile`, add its key as a line `OPENROUTER_API_KEY=<key>` to
-`~/rakazo.env`. Then encrypt both files as in step 3 (skipping the `generate` and `openssl` lines),
-do step 4, rebuild and run `sudo rakazo-check`. Once it passes, delete the old copies:
-`sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
+   there before any service starts.
 
 ## App data
 
-Bot homes, uploaded files and sessions live in `/var/lib/rakazo/appdata` (under `stateDir`), bind
-mounted at `/data` in the supervisor, api and worker. The config owns that folder: two
-`systemd.tmpfiles` rules make it owned by uid 1000 (the app's user), mode 0700, and reset the owner
-of everything inside to 1000 at boot and on every switch. That replaces upstream's `data-init`
-container, which ran `chown -R` before each start.
+Bot homes, uploaded files and sessions live in `/var/lib/rakazo/appdata` (under `stateDir`). The
+API, worker and supervisor read this folder through `DATA_DIR`. No container mounts it.
 
-Each bot computer still sees only its own home. When `/data` is a plain folder, upstream's
-supervisor bind-mounts just `homes/<bot>` into that bot's computer.
+The `rakazo` user owns the folder, with mode 0700. Two `systemd.tmpfiles` rules set that: one for the
+folder itself, and a `Z` rule that resets the owner of everything inside at boot and on every switch.
 
-The database stays in the Docker volume `rakazo_pgdata`.
+Each bot computer still sees only its own home. Upstream's supervisor bind-mounts just
+`homes/<bot>` from this folder into that bot's computer.
 
-### Moving app data to a host folder
+The database is the PostgreSQL cluster under `/var/lib/postgresql`.
 
-Older versions kept app data in the Docker volume `rakazo_appdata`. Move it once, with the stack
-stopped. Until you do, the supervisor refuses to start and says so (it checks; it never moves data
-itself).
-
-```sh
-sudo systemctl start rakazo-backup     # first, while postgres runs
-sudo systemctl stop rakazo.target
-# Bot computers write into the old volume and keep it mounted, and the supervisor
-# would reuse them as they are. Remove them first; it recreates each one on next use.
-sudo docker rm -f $(sudo docker ps -aq --filter label=rakazo.managed=true)
-v=$(sudo docker volume inspect rakazo_appdata --format '{{.Mountpoint}}')
-sudo install -d -m 700 -o 1000 -g 1000 /var/lib/rakazo/appdata
-sudo cp -a "$v"/. /var/lib/rakazo/appdata/
-sudo docker volume rm rakazo_appdata   # only once the copy is there
-sudo systemd-tmpfiles --create         # owner and mode, now rather than at next boot
-sudo systemctl start rakazo.target
-sudo rakazo-check
-```
+Recent builds' hashed web assets live in `<stateDir>/webassets`. The web unit bind-mounts that folder over
+the read-only package path, so open tabs keep working after a deploy.
 
 ## Options
 
@@ -277,23 +239,25 @@ All under `services.rakazo`:
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `enable` | `false` | Run Rakazo. |
-| `dockerUsers` | `[ ]` | Users added to the `docker` group. That group has root-level power over the machine. |
+| `dockerUsers` | `[ ]` | Users added to the `docker` group, so they can run `docker` without sudo. The group is root-equivalent. The supervisor gets the group on its own. |
+| `secretsFile` | (required) | The decrypted env file with every secret, usually `config.age.secrets.<name>.path`. See [Secrets](#secrets). |
+| `stateDir` | `/var/lib/rakazo` | Holds `appdata/` (bot homes, files, sessions) and `webassets/`. |
 | `webPort` / `apiPort` | `5173` / `3100` | Ports on 127.0.0.1. |
-| `images.<app\|computer\|postgres>` | the image in `image-lock.json` | The image tarball for each image. Tests and emergencies can swap one; normally leave it alone. |
+| `images.computer` | the image in `image-lock.json` | The bot computer image tarball, loaded into Docker for the supervisor. Tests and emergencies can swap it; normally leave it alone. |
 | `computer.memory` | `"1536m"` | Memory per bot computer. Upstream uses `2g`. This is lower so a few bots leave room for your own work. |
 | `computer.cpus` | `2` | CPU cores per bot computer. |
 | `computer.pidsLimit` | `2048` | Process limit per bot computer. |
 | `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
-| `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. It must not overlap your LAN or `172.29.0.0/23`. |
+| `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. Must be a /24 or larger, and must not overlap your LAN. |
 | `hostTcpMitigation` | `true` | Drop inbound IPv4 TCP packets carrying IP options and turn multipath TCP off (CVE-2026-98432 host mitigation, same as upstream #3025). Remove once the host kernel has the fix. |
 | `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
 | `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
-| `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The URL has to be reachable from inside the containers, so use this machine's LAN IP, not 127.0.0.1. |
+| `lifeosBridge.enable` | `false` | The read-only LifeOS bridge. See [Read-only LifeOS bridge](#read-only-lifeos-bridge). |
+| `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The services run on this machine, so `127.0.0.1` works if the server runs here. Otherwise use an address that reaches it from here. |
 | `signups.enable` | `true` | Whether new users may sign up. |
 | `signups.allowlist` | `[ ]` | Emails or `@domain`s allowed to sign up. A non-empty list requires email verification, which needs SMTP, so leave it empty here. |
 | `extraSettings` | `{ }` | More non-secret upstream variables, such as `SANDBOX_IDLE_MS`. These land in the Nix store. |
-| `secretsFile` | (required) | The decrypted env file with every secret, usually `config.age.secrets.<name>.path`. See [Secrets](#secrets). |
-| `startTimeout` | `300` | Seconds to wait for the stack to become healthy before the unit fails. |
+| `startTimeout` | `300` | Seconds a service waits for its health URL before its unit fails. |
 | `backup.enable` | `true` | Daily backups. |
 | `backup.dir` | `/var/backups/rakazo` | Where backups go. |
 | `backup.keepDays` | `7` | Backups older than this are deleted. |
@@ -303,16 +267,16 @@ database once and ignores them after that. Change signups later in the admin set
 
 A computer limit set to `"none"` removes that limit.
 
-`composeFile`, `imageTag` and `computerImageTag` no longer exist. Setting one fails the build with
-a message pointing to `images` and the lock. `openrouterKeyFile` is gone too: put
-`OPENROUTER_API_KEY` in the secrets file.
+`services.rakazo.upstream` and `services.rakazo.package` are set by the flake. Leave them alone.
+
+Only `images.computer` exists; there is no `images.app` or `images.postgres`.
 
 Example:
 
 ```nix
 services.rakazo = {
   enable = true;
-  dockerUsers = [ "alice" ];
+  dockerUsers = [ "your-user" ];
   secretsFile = config.age.secrets.rakazo-env.path; # OPENROUTER_API_KEY goes in this file too
   computer.memory = "1g";
 };
@@ -327,33 +291,23 @@ link-local addresses.
 
 How it works:
 
-- Docker gives every network created without a fixed subnet an address from `computer.network.pool`.
-  In practice, those are the per-bot networks the supervisor creates.
-- The stack's own networks get fixed subnets (`172.29.0.0/24` and `172.29.1.0/24`) outside the pool.
-  So the API can still reach `localModels` on your LAN.
-- The `rakazo-computer-firewall` service loads an nftables table (the kernel's firewall) that drops
-  traffic from the pool to this host or any private address. It still allows DNS on port 53.
+- When isolation is on, the module sets Docker's default address pool to `computer.network.pool`.
+  Every network Docker creates without a subnet, which includes the per-bot networks the supervisor
+  makes, gets an address from that range.
+- The `rakazo-computer-firewall` service loads an nftables table (the kernel's firewall). It drops
+  new connections from the pool to this host, and traffic from the pool to any private range. It
+  still allows DNS on port 53.
+- The services run on the host, not in Docker networks, so there are no stack networks to exempt.
+  The API reaches a `localModels` server on your LAN directly.
 
 A bot's workaround won't get past this either. A forwarder inside the bot computer still sends its
 traffic from a pool address.
 
-Upstream has its own egress setting, `SANDBOX_COMPUTER_EGRESS`, whose default `auto` looks for an
-iptables ruleset from upstream's `restrict-computer-egress.sh`. This module confines computers with
-its own nftables table instead, which upstream can't see, so it sets `open`. The isolation above is
-what actually holds.
+Upstream has its own egress setting, `SANDBOX_COMPUTER_EGRESS`. This module confines computers with
+its own nftables table, which upstream can't see, so it sets `open`. The isolation above is what
+actually holds.
 
-**Once, after the first rebuild with isolation**, recreate the bot networks that already exist.
-They keep their old addresses until you do. Bot homes live in `/var/lib/rakazo/appdata`, so nothing
-is lost:
-
-```sh
-sudo systemctl stop rakazo.target
-sudo docker rm -f $(sudo docker ps -aq --filter name=rakazo-bot-)
-sudo docker network rm $(sudo docker network ls -q --filter name=rakazo-computer-)
-sudo systemctl start rakazo.target
-```
-
-The supervisor creates the bot computers again, from the pool, the next time a bot needs one.
+Bot screens are the exception. The supervisor publishes them on 127.0.0.1 (`SANDBOX_SCREEN_NETWORK=published`), because the web server is a host process and can't join the Docker networks the screens live on. Upstream's Compose setup uses an isolated mode instead. Any process on this machine can reach those ports, not only the web UI.
 
 ## Read-only Beeper bridge
 
@@ -402,7 +356,7 @@ run it as a user service in your graphical session, restarted whenever it stops:
 ```nix
 services.rakazo.beeperBridge.desktop = {
   enable = true;
-  user = "alice";
+  user = "your-user";
 };
 ```
 
@@ -442,7 +396,7 @@ Setup:
    age.secrets.lifeos-bridge-key.file = ./secrets/lifeos-bridge-key.age;
    services.rakazo.lifeosBridge = {
      enable = true;
-     user = "alice";
+     user = "your-user";
      keyFile = config.age.secrets.lifeos-bridge-key.path;
    };
    ```
@@ -462,15 +416,15 @@ and how many memory records Cortex holds.
 A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
 and the bots can read. It installs `meeting-record`, which records a call with no bot joining it
 (your mic plus whatever the speakers play, through PipeWire). It also runs a background service
-that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everything runs on this machine. The first run downloads the
-speech models (about 1 GB for `small`) from Hugging Face.
+that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everything runs on this
+machine. The first run downloads the speech models (about 1 GB for `small`) from Hugging Face.
 
 ```nix
 # /etc/nixos/local.nix
 imports = [ inputs.rakazo-nixos.nixosModules.meetings ];
 services.meetings = {
   enable = true;
-  user = "alice";
+  user = "your-user";
   # Optional, for speaker labels: a Hugging Face read token, after accepting the
   # terms of pyannote/speaker-diarization-community-1 on huggingface.co.
   # hfTokenFile = "/var/lib/meetings/hf-token";   # root-only is fine
@@ -527,8 +481,10 @@ Some places require everyone on a call to agree to be recorded. Say so at the st
 A timer runs `rakazo-backup` once a day. Each run makes a folder like
 `/var/backups/rakazo/20260924T031500Z/`, readable only by root, containing:
 
-- `rakazo.dump`: the database, in Postgres's own format. The backup checks it can list its contents.
-- `appdata.tgz`: the app data folder, `/var/lib/rakazo/appdata` (bot homes, files, sessions).
+- `rakazo.dump`: the database, made with `pg_dump --format=custom --no-owner --no-privileges` as
+  the Postgres superuser over its socket. The backup checks it can list its contents.
+- `appdata.tgz`: the app data folder, `/var/lib/rakazo/appdata` (bot homes, files, sessions). Bots
+  may write while it's archived, so tar's "file changed as we read it" warnings are expected.
 - `SHA256SUMS`: checksums for both.
 
 A backup is written under a temporary name and renamed only once it's complete, so a failed run
@@ -541,21 +497,20 @@ The backup doesn't include the secrets file. Keep `ENCRYPTION_KEY` safe separate
 ### Restoring
 
 This replaces the current database and app data with a backup. Run everything in a root shell
-(`sudo -i`). These steps were rehearsed on a throwaway copy of the older Compose-based stack: a user and a bot
-were backed up, restored into a brand-new stack, and were both there afterwards. That rehearsal ran the
-app-data step inside a container rather than as root, so the first restore on the real install is
-still worth watching.
+(`sudo -i`). The restore below has **not been rehearsed on the native module**. Read each step's
+output before you go on.
 
 ```sh
 b=/var/backups/rakazo/20260924T031500Z   # the backup to restore
 (cd "$b" && sha256sum -c SHA256SUMS)       # both files should say OK
 
-systemctl stop rakazo.target               # takes the containers down; volumes stay
-systemctl start docker-rakazo-postgres     # just the database
+systemctl stop rakazo.target               # stops the services; Postgres keeps running
+systemctl start postgresql.service
 
-# Replace the database with the one in the backup.
-rakazo exec postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-rakazo exec -i postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <"$b/rakazo.dump"
+# Recreate the empty database the module makes, then load the dump into it.
+runuser -u postgres -- dropdb --force rakazo
+runuser -u postgres -- createdb -O rakazo rakazo
+runuser -u postgres -- pg_restore --no-owner --no-privileges -d rakazo <"$b/rakazo.dump"
 
 # Replace the app data.
 v=/var/lib/rakazo/appdata
@@ -566,8 +521,9 @@ systemctl start rakazo.target
 rakazo-check
 ```
 
-The dump leaves out grants (`--no-privileges`). That's fine: starting the stack runs `migrate`
-first, which grants the `rakazo_app` login its access again before the API connects.
+`--no-owner` makes the restored tables belong to `postgres`, the user that runs the restore. The
+migration runs as `rakazo`, so check who owns the tables before you start the stack. This step is
+not verified.
 
 On a new machine, use the same encrypted `rakazo.env.age` (re-encrypt it to the new host key with
 `nix run github:ryantm/agenix -- -r` after updating `secrets.nix`) **before** the first start.
@@ -580,8 +536,9 @@ each commit on main about 5 to 10 minutes after it merges, and a cancelled build
 any. `rakazo-update` only moves you to a commit whose images exist.
 
 1. **Back up first.** `sudo systemctl start rakazo-backup`. Database migrations run forward in the
-   one-shot `migrate` container before the API starts, and are one-way: going back a generation restores the old images but *not* the old
-   database schema, so the backup is your way back from a bad migration.
+   `rakazo-migrate` unit before the API starts, and are one-way: going back a generation restores
+   the old server and images but *not* the old database schema, so the backup is your way back from
+   a bad migration.
 2. **Run the update** in your checkout of this repo (it needs no root):
 
    ```sh
@@ -590,47 +547,48 @@ any. `rakazo-update` only moves you to a commit whose images exist.
    rakazo-update --dry-run       # just show what it would pick
    ```
 
-   It looks up each image's digest in the registry, computes the Nix hashes (this downloads any
-   image that changed, so the first run can take a while), writes `image-lock.json`, moves the
-   `rakazo` input in `flake.lock`, and then builds the drift check. It never commits, pushes or
-   rebuilds. If anything goes wrong, both files are put back exactly as they were.
+   It checks that both the app and the bot computer images are published, moves the `rakazo` input
+   in `flake.lock`, writes `image-lock.json` (the commit, the digests, and the bot computer image's
+   Nix hash), and then builds the drift check. The app and Postgres digests are references for the
+   drift check only: the server is built from source, and Postgres comes from nixpkgs. The bot
+   computer image is the only image the module fetches. The first run can take a while if that
+   image changed. It never commits, pushes or rebuilds. If anything goes wrong, both files are put
+   back exactly as they were.
 3. **Review, commit and push.** `git diff` shows the new commit, digests and hashes.
-4. **Rebuild the host** (`sudo nixos-rebuild switch --flake /etc/nixos`, or your usual route; the
-   hourly `system-upgrade` brings in whatever this repo has pinned). The build fetches the new
-   images first. On the switch, only the containers whose definition changed restart (the app
-   containers); Postgres keeps running.
-5. Run `rakazo-check`. It confirms the new digests are the ones running.
+4. **Rebuild the host** (`sudo nixos-rebuild switch --flake /etc/nixos`, or your usual route). The
+   build compiles the new server from the pinned commit and fetches the bot computer image first. The
+   switch restarts the units whose definitions changed.
+5. Run `rakazo-check`. It confirms the bot computer image is loaded under the name the supervisor
+   uses.
 
 ### When `rakazo-update` refuses because of drift
 
-If upstream changed its Compose file (a new variable, a new service, a changed health check, a
-different Postgres digest...), the pin doesn't move. `rakazo-update` prints a diff grouped by
-service and field, and leaves your files as they were. That diff is your to-do list: change
-`modules/manifest.nix` to match (and `modules/rakazo.nix` if a new field needs wiring up), run
-`nix flake check` until `compose-drift` agrees, and run `rakazo-update` again. The drift check
-itself also runs in `nix flake check`, so a manifest that has fallen behind never goes unnoticed.
+If upstream changed its Compose file (a new variable, a new service, a changed health check...), the
+pin doesn't move. `rakazo-update` prints a diff grouped by service and field, and leaves your files
+as they were. That diff is your to-do list: change `modules/manifest.nix` to match (and
+`modules/rakazo.nix` if a new field needs wiring up), run `nix flake check` until `compose-drift`
+agrees, and run `rakazo-update` again. The drift check itself also runs in `nix flake check`, so a
+manifest that has fallen behind never goes unnoticed.
 
 ## Rolling back
 
 `sudo nixos-rebuild switch --rollback` (or pick the previous generation at boot) brings back the
-previous images from the Nix store, with no registry access, even after Docker's cache has been
-pruned. `rakazo-check` then passes against the previous lock. In the repo, `git revert` the update
-commit so the next build agrees.
+previous server and bot computer image from the Nix store, with no registry access, even after
+Docker's cache has been pruned. In the repo, `git revert` the update commit so the next build agrees.
 
 A rollback restores code, not the database schema (see step 1 above). If an upgrade went badly,
 restoring the backup taken before it is the safer route.
 
 ## Disk use, generations and Docker pruning
 
-Every image is kept in the Nix store *and*, for the running version, unpacked in Docker. That
-duplicates the running version's images, about 6.7 GB at the time of writing. Older versions live
-only in the store, one full tarball per image per generation.
+The server and the bot computer image are kept in `/nix/store`. Docker holds the bot computer image
+only for the running version. The `rakazo-computer-image` unit loads it from the store.
 
 - **Docker prunes by itself.** The module turns on `virtualisation.docker.autoPrune` (weekly, with
   `--all`, never touching volumes), so Docker keeps only images in use. Rollback doesn't need
-  Docker's cache because the store has the images. After a prune, the stack still starts: the
-  images load from the store again, including the computer image.
-- **Old generations keep their images alive.** Deleting old generations and then running garbage
+  Docker's cache because the store has the images. After a prune, `rakazo-computer-image` runs
+  again and reloads the image, so the stack still starts.
+- **Old generations keep their store paths alive.** Deleting old generations and then running garbage
   collection (`nix-collect-garbage -d`, or `nix-collect-garbage --delete-older-than 30d`) frees the
   store copies. It also removes those rollback points.
 - **Cap generations in your host config.** The module doesn't set this, because a service module
@@ -645,84 +603,53 @@ only in the store, one full tarball per image per generation.
   boot.loader.systemd-boot.configurationLimit = 10; # or your boot loader's equivalent
   ```
 
-## Things that work differently from before
-
-- **`live-restore` no longer keeps containers up across a Docker restart.** Each container's unit
-  runs a foreground `docker run`. If `dockerd` restarts, that command exits and systemd starts the
-  container again, so there is a short outage. Ordinary rebuilds rarely restart Docker.
-- **Start order follows health.** Postgres, the supervisor, the API and the worker each count as
-  started only once Docker reports them healthy, and the web unit only once the UI answers on
-  loopback.
-- **Migrations run in their own container.** `docker-rakazo-migrate` is a one-shot: it applies
-  migrations as the owner, creates or updates the `rakazo_app` login and its grants, and exits. The
-  API requires it, so a failed migration stops the API from starting (read
-  `journalctl -u docker-rakazo-migrate`). It runs again on every start of the stack, and isn't
-  retried on its own.
-  Everything is bounded by `startTimeout`; a container that turns unhealthy or runs out of time
-  fails its unit instead of hanging the switch.
-
 ## What runs at boot
 
-The rule (from code review): **config describes the state; scripts are only for things a person
-runs, or for checking live state.** Secrets come from agenix, folders and owners from
-`systemd.tmpfiles`, images from oci-containers' `imageFile`. These are the only scripts left that run
-on their own, and why each is allowed:
+The module creates these units. `rakazo.target` wants the four Rakazo services.
 
-| Script | When | Why it's allowed |
+| Unit | When | What it does |
 | --- | --- | --- |
-| `rakazo-secrets validate` | before each container starts | Checks only: fails and changes nothing. |
-| `rakazo-appdata-moved` | before the supervisor starts | Checks only: refuses to start while app data is still in the old Docker volume. |
-| `rakazo-wait-healthy`, `rakazo-wait-web` | after a container starts | Checks only. Docker can't tell systemd "healthy" (Podman's `--sdnotify=healthy` can), so the unit waits for it. |
-| `rakazo-ready` | when `rakazo.target` starts | Checks only: every container's unit is active. |
-| `rakazo-networks` | before the stack | **Exception.** NixOS has no option for Docker networks. Creates `rakazo_app`/`rakazo_data` if missing, reuses them if they match, and fails (changing nothing) if one has the wrong subnet. |
-| `rakazo-computer-image` | before the supervisor, and after every `docker-prune` | **Exception.** The supervisor starts bot computers itself; they aren't oci-containers, so no `imageFile` loads their image. |
-| `rakazo-computer-firewall` (`nft -f`) | before Docker | Loads a ruleset file from the store, the way NixOS's own `networking.nftables` does. |
-| `rakazo-backup` | daily timer | A tool a person would otherwise run; it only reads the stack. |
-| `meeting-transcribe` (meetings module) | when a recording lands | A job that does work on files, not a builder of system state. |
+| `postgresql.service` | boot | PostgreSQL 16 on 127.0.0.1 and ::1, with password logins on loopback. Creates database `rakazo` and owner role `rakazo`. |
+| `rakazo-secrets-valid` | each stack start | Runs `rakazo-secrets validate` on the secrets file. Changes nothing. |
+| `rakazo-db-password` | each stack start | Sets the owner's password from the secrets file, as `postgres`. |
+| `rakazo-migrate` | each stack start | Applies migrations as the owner and creates or updates the `rakazo_app` login. Stays active after it exits. |
+| `rakazo-api` | after the migration | The API on 127.0.0.1:3100. |
+| `rakazo-worker` | after the migration | The background worker. |
+| `rakazo-web` | after the API | The web UI on 127.0.0.1:5173. It proxies to the API. |
+| `rakazo-supervisor` | after Docker and the image | Starts bot computers as Docker containers. Listens on 127.0.0.1:7091. |
+| `rakazo-computer-image` | before the supervisor, and after `docker-prune` | Loads the pinned bot computer image into Docker under the name the supervisor uses. |
+| `rakazo-computer-firewall` | before Docker, if `computer.network.isolate` | Loads the nftables table that keeps bot computers off this host and private networks. |
+| `rakazo-tcp-mitigation` | early boot, if `hostTcpMitigation` | Loads the nftables rule that drops inbound IPv4 TCP packets with IP options. |
+| `rakazo-backup` | daily timer | Writes a backup of the database and app data. |
+| `beeper-bridge`, `lifeos-bridge` | boot, if enabled | The read-only bridges, on loopback. |
+| `beeper-desktop` | graphical session, if enabled | Beeper Desktop, for the Beeper bridge. |
 
-`rakazo`, `rakazo-check`, `rakazo-update`, `rakazo-secrets generate` and `beeper-bridge-login` are
-tools you run by hand. `docker-rakazo-migrate` runs upstream's own migration command, as a
-container like the others.
+Two helpers run inside units and are not units themselves: `rakazo-env` passes each service only
+the secrets it reads, and `rakazo-wait-http` is the health wait after a service starts.
 
-## Moving workstation-01 to this version
+These are run by hand: `rakazo`, `rakazo-check`, `rakazo-update`, `rakazo-secrets generate` (from a
+checkout) and `beeper-bridge-login`.
 
-This version needs three one-time steps on a running host, and they land together: until
-`secretsFile` is set, the host's config doesn't evaluate, so the hourly upgrade can't switch to it
-on its own. Do them in this order, in one sitting:
-
-1. **Back up**: `sudo systemctl start rakazo-backup`. The new `migrate` container changes the
-   database (it adds the `rakazo_app` login), and migrations are one-way.
-2. **Secrets**: [Moving a running host to agenix](#moving-a-running-host-to-agenix), up to and
-   including the `local.nix` lines. Don't rebuild yet.
-3. **App data**: stop the stack and move the data, as in
-   [Moving app data to a host folder](#moving-app-data-to-a-host-folder), up to and including
-   `docker volume rm`. Skip its backup line (you just took one) and its last three lines: the old
-   module would recreate an empty `rakazo_appdata` volume, and step 4 starts the stack anyway.
-4. **Rebuild**: `sudo nixos-rebuild switch --flake /etc/nixos`. The build downloads the new
-   images first; if it fails, nothing running changes.
-5. **Check**: `sudo rakazo-check`, then open the UI and ask your bots something.
-   `journalctl -u docker-rakazo-migrate` shows the migration ran.
-6. **Clean up** once that passes: `sudo rm /var/lib/rakazo/secrets.env /var/lib/rakazo/*.key`.
-
-If step 4 or 5 goes wrong, `sudo nixos-rebuild switch --rollback` brings the old images back, but
-not the old database schema, and the old module expects app data in the `rakazo_appdata` volume
-you removed in step 3. So a rollback is a restore: stop the stack, roll back, then restore the
-backup from step 1 ([Restoring](#restoring)), copying `appdata.tgz` into the volume's mountpoint
-(`docker volume inspect rakazo_appdata`) instead of `/var/lib/rakazo/appdata`.
+The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL` and `RAKAZO_LOOPBACK_HOST` are not set. A model server on this machine is reached at `127.0.0.1`, and upstream's personal local CLI model providers are not blocked here (upstream blocks them only inside containers).
 
 ## Troubleshooting
 
 - **`rakazo-check` says the socket is Podman's.** The module isn't enabled, or something turned
   Podman's Docker socket back on. The build should have failed in that case; check `local.nix`.
-- **The stack failed to start.** `systemctl status rakazo.target` shows which unit failed.
-  `sudo rakazo ps` shows which container is unhealthy, `journalctl -u docker-rakazo-<service>`
-  shows the unit's story, and `sudo rakazo logs <service>` shows the container's own output.
-- **`rakazo-check` says an image doesn't match the lock.** The container is running older bytes
-  than the system you built. `sudo systemctl restart rakazo.target` reloads them from the store.
-- **The hourly system upgrade stopped updating.** While `/etc/nixos` takes this flake from a local
-  checkout (`git+file:`), uncommitted changes in that checkout make `nix flake update` refuse to
-  write the lock file. That skips every update, nixpkgs included. Commit or stash, and the next
-  hourly run catches up.
+- **The stack failed to start.** `systemctl status rakazo.target` lists the state, but it doesn't wait
+  for its services (see [Everyday commands](#everyday-commands)). `rakazo status` lists each unit.
+  `sudo journalctl -u rakazo-<name>` shows a unit's story, where `<name>` is `migrate`, `api`,
+  `worker`, `web` or `supervisor`. `sudo rakazo logs <name>` is the same log. For Postgres, use
+  `sudo journalctl -u postgresql`.
+- **`rakazo-check` says the secrets file is wrong.** `sudo journalctl -u rakazo-secrets-valid` names
+  the secret. Fix the encrypted file, rebuild, then `sudo systemctl restart rakazo.target`.
+- **`rakazo-check` says the bot computer image isn't loaded.** Run
+  `sudo systemctl restart rakazo-computer-image`, then `sudo systemctl restart rakazo-supervisor`.
+- **Prisma prints a warning about libssl.** Prisma may log that it failed to detect libssl and
+  defaulted to openssl-1.1.x. It was seen on this setup and does not break migrations or queries.
+- **Automatic upgrades stopped updating.** If `/etc/nixos` takes this flake from a local checkout
+  (`git+file:`), uncommitted changes in that checkout make `nix flake update` refuse to write the
+  lock file. That skips every update, nixpkgs included. Commit or stash, and the next run catches up.
 - **The password is right but sign-in fails.** If you set `BETTER_AUTH_URL` to a tailnet address,
   you are probably on <http://127.0.0.1:5173>. `sudo rakazo logs api` shows `Invalid origin`. Sign
   in at the tailnet address instead (see
@@ -730,11 +657,22 @@ backup from step 1 ([Restoring](#restoring)), copying `appdata.tgz` into the vol
 
 ## Development
 
-`nix flake check` evaluates a NixOS system with the module on and off, boots a VM that runs the
-whole container stack with tiny stand-in images (start order, health waits, networks, volumes,
-secrets, pruning), runs `rakazo-check` and `rakazo-secrets` against fakes, and runs the drift check
-against upstream's pinned Compose file (plus a companion test that feeds it modified copies and
-expects it to fail). For meetings, it runs `meeting-transcribe` against a fake whisperx, boots a VM
-where a file dropped in the inbox comes out as a transcript under the service's sandbox, and builds
-`meeting-record`. It never downloads the real multi-GB images. Building the host's toplevel
-does, which proves the fetch. For the real stack, run `rakazo-check` on the machine.
+`nix flake check` runs these checks (see `flake.nix`):
+
+- `eval` evaluates NixOS systems with the module enabled and its options set several ways, and
+  forces every assertion.
+- `rakazo-check` and `rakazo-secrets` run against fakes: a fake Docker socket and fake web and API
+  servers for `rakazo-check`.
+- `compose-drift` compares upstream's pinned Compose file with `modules/manifest.nix`.
+  `compose-drift-detects` feeds the check modified copies and expects it to fail.
+- `computer-isolation` boots a VM with real Docker next to a "LAN" VM, and checks that bot networks
+  reach the internet and DNS but not the host or the LAN.
+- `native-stack` boots the native services in a VM with a stand-in bot computer image, and runs
+  `rakazo-check` against the live systemd units.
+- The Beeper and LifeOS bridges have unit tests and VM tests.
+- For meetings, it runs `meeting-transcribe` against a fake whisperx, boots a VM where a file dropped
+  in the inbox comes out as a transcript under the service's sandbox, and builds `meeting-record`.
+
+The checks use stand-in images and never download the real bot computer image. Building the host's
+toplevel does download it, which proves the fetch. For the real stack, run `rakazo-check` on the
+machine.

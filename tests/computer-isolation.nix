@@ -1,6 +1,6 @@
 # Boots the module on a VM with real Docker next to a "LAN" VM, and checks
 # from inside containers that bot networks (the pool) reach the internet and
-# DNS but not the host or the LAN, while the stack's own subnet still can.
+# DNS but not the host or the LAN.
 # The stack itself never starts: only the firewall and Docker are under test.
 {
   testers,
@@ -37,13 +37,9 @@ testers.runNixOSTest {
       ];
       services.rakazo = {
         enable = true;
-        # The stack never starts here, so tiny stand-ins keep the image
-        # options valid without pulling the real multi-GB images.
-        images = {
-          app = standin;
-          computer = standin;
-          postgres = standin;
-        };
+        # The stack never starts here, so a tiny stand-in keeps the image
+        # option valid without pulling the real multi-GB image.
+        images.computer = standin;
       };
       systemd.targets.rakazo.wantedBy = lib.mkForce [ ];
       # The workstation runs without the NixOS firewall; don't let it mask

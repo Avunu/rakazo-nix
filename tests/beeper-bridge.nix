@@ -53,13 +53,9 @@ testers.runNixOSTest {
       services.rakazo = {
         enable = true;
         beeperBridge.enable = true;
-        # The stack never starts here, so tiny stand-ins keep the image
-        # options valid without pulling the real multi-GB images.
-        images = {
-          app = standin;
-          computer = standin;
-          postgres = standin;
-        };
+        # The stack never starts here, so a tiny stand-in keeps the image
+        # option valid without pulling the real multi-GB image.
+        images.computer = standin;
       };
       systemd.targets.rakazo.wantedBy = lib.mkForce [ ];
       systemd.services.fake-beeper = {

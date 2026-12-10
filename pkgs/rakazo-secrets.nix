@@ -20,7 +20,7 @@ writeShellApplication {
     #     URLs built from the passwords, then validates. Encrypt the result
     #     with agenix; the module never generates anything itself.
     #   validate: only checks, and changes nothing. The module runs it before
-    #     each container starts, and rakazo-check runs it too.
+    #     the services start, and rakazo-check runs it too.
     # Any problem exits non-zero with one line on stderr, so the service fails closed.
     mode=''${1:?usage: rakazo-secrets generate|validate <file>}
     file=''${2:?usage: rakazo-secrets generate|validate <file>}
@@ -45,13 +45,13 @@ writeShellApplication {
       sed -n "s/^$1=//p" "$file" | tail -n 1 | sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/"
     }
 
-    # The two logins upstream's Compose file builds from the passwords. The
-    # app connects as rakazo_app, which row-level security binds; only the
-    # migrate container gets the owner login.
+    # The two logins built from the passwords. The app connects as rakazo_app,
+    # which row-level security binds; only the migration gets the owner login.
+    # The database is this machine's own PostgreSQL, on loopback.
     url_of() {
       case $1 in
-        DATABASE_URL) printf 'postgres://rakazo_app:%s@postgres:5432/rakazo' "$(value POSTGRES_APP_PASSWORD)" ;;
-        DATABASE_MIGRATION_URL) printf 'postgres://rakazo:%s@postgres:5432/rakazo' "$(value POSTGRES_PASSWORD)" ;;
+        DATABASE_URL) printf 'postgres://rakazo_app:%s@127.0.0.1:5432/rakazo' "$(value POSTGRES_APP_PASSWORD)" ;;
+        DATABASE_MIGRATION_URL) printf 'postgres://rakazo:%s@127.0.0.1:5432/rakazo' "$(value POSTGRES_PASSWORD)" ;;
       esac
     }
     urls=(DATABASE_URL DATABASE_MIGRATION_URL)
@@ -97,7 +97,7 @@ writeShellApplication {
           add "$key" "$(generate "$key")"
         done
         # The URLs are derived, not secrets: rewrite them so they always
-        # match the passwords (an older file had DATABASE_URL as the owner).
+        # match the passwords.
         for key in "''${urls[@]}"; do
           want="$key=$(url_of "$key")"
           if [ "$(grep -c "^$key=" "$file")" != 1 ] || ! grep -qxF "$want" "$file"; then
@@ -124,8 +124,8 @@ writeShellApplication {
     [ "$(value POSTGRES_APP_PASSWORD)" != "$(value POSTGRES_PASSWORD)" ] ||
       die "POSTGRES_APP_PASSWORD in $file must differ from POSTGRES_PASSWORD"
     [ "$(value DATABASE_URL)" = "$(url_of DATABASE_URL)" ] ||
-      die "DATABASE_URL in $file does not match POSTGRES_APP_PASSWORD; it must be postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@postgres:5432/rakazo"
+      die "DATABASE_URL in $file does not match POSTGRES_APP_PASSWORD; it must be postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@127.0.0.1:5432/rakazo"
     [ "$(value DATABASE_MIGRATION_URL)" = "$(url_of DATABASE_MIGRATION_URL)" ] ||
-      die "DATABASE_MIGRATION_URL in $file does not match POSTGRES_PASSWORD; it must be postgres://rakazo:<POSTGRES_PASSWORD>@postgres:5432/rakazo"
+      die "DATABASE_MIGRATION_URL in $file does not match POSTGRES_PASSWORD; it must be postgres://rakazo:<POSTGRES_PASSWORD>@127.0.0.1:5432/rakazo"
   '';
 }

@@ -19,9 +19,9 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   [ "$(for key in $keys; do value $key "$f"; done | sort -u | wc -l)" = 6 ] || failed "secrets are not independent"
   # The app's own login, which row-level security binds, and the owner login
   # only migrate gets.
-  [ "$(value DATABASE_URL "$f")" = "postgres://rakazo_app:$(value POSTGRES_APP_PASSWORD "$f")@postgres:5432/rakazo" ] ||
+  [ "$(value DATABASE_URL "$f")" = "postgres://rakazo_app:$(value POSTGRES_APP_PASSWORD "$f")@127.0.0.1:5432/rakazo" ] ||
     failed "DATABASE_URL is $(value DATABASE_URL "$f")"
-  [ "$(value DATABASE_MIGRATION_URL "$f")" = "postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@postgres:5432/rakazo" ] ||
+  [ "$(value DATABASE_MIGRATION_URL "$f")" = "postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@127.0.0.1:5432/rakazo" ] ||
     failed "DATABASE_MIGRATION_URL is $(value DATABASE_MIGRATION_URL "$f")"
 
   # Running it again leaves every byte alone.
@@ -29,19 +29,19 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   rakazo-secrets generate "$f"
   cmp -s before "$f" || failed "second generate changed the file"
 
-  # Moving a live host: the old generated file (five secrets, no URLs) keeps
-  # every value and gains only POSTGRES_APP_PASSWORD and the two URLs, so
-  # ENCRYPTION_KEY and the owner password don't change.
+  # A file with only the older secrets keeps every value and gains only
+  # POSTGRES_APP_PASSWORD and the two URLs, so ENCRYPTION_KEY and the owner
+  # password don't change.
   grep -Ev '^(POSTGRES_APP_PASSWORD|DATABASE_URL|DATABASE_MIGRATION_URL)=' before >old
   cp old "$f"
   rakazo-secrets generate "$f"
   for key in POSTGRES_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN; do
-    [ "$(value $key "$f")" = "$(value $key old)" ] || failed "$key changed when moving a live host"
+    [ "$(value $key "$f")" = "$(value $key old)" ] || failed "$key changed when filling in a partial file"
   done
   [ -n "$(value POSTGRES_APP_PASSWORD "$f")" ] || failed "POSTGRES_APP_PASSWORD not added"
   rakazo-secrets validate "$f" || failed "a moved file does not validate"
-  # A DATABASE_URL still naming the owner (an older shape) is rewritten.
-  echo "DATABASE_URL=postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@postgres:5432/rakazo" >>"$f"
+  # A stale DATABASE_URL is rewritten.
+  echo "DATABASE_URL=postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@127.0.0.1:5432/rakazo" >>"$f"
   rakazo-secrets generate "$f"
   [ "$(grep -c '^DATABASE_URL=' "$f")" = 1 ] || failed "the stale DATABASE_URL was not replaced"
   rakazo-secrets validate "$f" || failed "the rewritten file does not validate"
