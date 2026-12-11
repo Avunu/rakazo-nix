@@ -204,7 +204,10 @@ machine is ever reinstalled with a new host key.
 4. Point the module at the decrypted files in `local.nix`:
 
    ```nix
-   imports = [ inputs.agenix.nixosModules.default ];
+   imports = [
+     inputs.agenix.nixosModules.default
+     inputs.rakazo-nix.nixosModules.desktop # only for the Beeper connector's key
+   ];
    age.secrets.rakazo-env.file = ./secrets/rakazo.env.age;
    age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
    services.rakazo-nix = {
@@ -330,6 +333,7 @@ Setup (Beeper Desktop must be running on this machine, with Remote Access **off*
 1. Make a key for it as an agenix secret (see [Secrets](#setting-up-agenix-in-etcnixos), step 3),
    then turn it on in `/etc/nixos/local.nix` and rebuild:
    ```nix
+   imports = [ inputs.rakazo-nix.nixosModules.desktop ];
    age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
    services.rakazo-nix.connectors.beeper = {
      enable = true;
