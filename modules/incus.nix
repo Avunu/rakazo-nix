@@ -145,6 +145,8 @@ let
 
   profile = {
     description = "Rakazo bot computers";
+    # No /dev/incus: a bot has no use for the host's guest API.
+    config."security.devlxd" = "false";
     devices = {
       root = {
         type = "disk";

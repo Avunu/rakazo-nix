@@ -28,7 +28,7 @@ let
             fsType = "ext4";
           };
           system.stateVersion = "26.11";
-          # What my-workstation-module turns on. The module turns the socket back off.
+          # What a desktop host's module turns on. The module turns the socket back off.
           virtualisation.podman = {
             enable = true;
             dockerCompat = true;
@@ -350,6 +350,8 @@ let
       && lib.hasInfix "rakazo-owner rakazo-migrate rakazo" enabled.services.postgresql.identMap
       && lib.hasInfix "local all rakazo peer map=rakazo-owner" enabled.services.postgresql.authentication
       && lib.hasInfix "host all rakazo all reject" enabled.services.postgresql.authentication
+      && lib.hasInfix "local all rakazo_app reject" enabled.services.postgresql.authentication
+      && lib.hasInfix "host all rakazo_app all reject" enabled.services.postgresql.authentication
     ))
     (expect "PostgreSQL 18, loopback only" (
       lib.versions.major enabled.services.postgresql.package.version == "18"
@@ -419,6 +421,15 @@ let
       && !(lib.elem "rakazo-migrate.service" (unit noMigrate "api").requires)
       && evaluates noMigrate != ""
     ))
+    (expect
+      "migrate.enable = false still leaves a migration to run by hand, and the secrets are still checked"
+      (
+        lib.hasInfix "/bin/rakazo-migrate" (unit noMigrate "migrate").serviceConfig.ExecStart
+        && (unit noMigrate "migrate").wantedBy == [ ]
+        && lib.elem "rakazo-secrets-valid.service" (unit noMigrate "api").requires
+        && lib.elem "rakazo-secrets-valid.service" (unit noMigrate "worker").requires
+      )
+    )
     (expect "signups are off by default, and the first account is made by a one-time link" (
       has (envOf enabled "api") "SIGNUPS_ENABLED" "false"
       && has (envOf enabled "api") "RAKAZO_FIRST_ACCOUNT_SETUP" "true"

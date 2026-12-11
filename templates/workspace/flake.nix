@@ -2,7 +2,7 @@
   description = "A workspace for developing Rakazo, with the upstream checkout in rakazo/";
 
   inputs = {
-    rakazo-nix.url = "github:Avunu/rakazo-nix";
+    rakazo-nix.url = "github:Avunu/rakazo-nix/release";
     nixpkgs.follows = "rakazo-nix/nixpkgs";
   };
 

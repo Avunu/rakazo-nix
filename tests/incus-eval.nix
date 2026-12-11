@@ -63,6 +63,13 @@ let
       ) null default.systemd.services.rakazo-incus-setup.restartTriggers
     )
   );
+  profile = builtins.fromJSON (
+    builtins.readFile (
+      lib.findFirst (
+        p: lib.hasSuffix "-profile.yaml" (toString p)
+      ) null default.systemd.services.rakazo-incus-setup.restartTriggers
+    )
+  );
   egressDestinations = lib.concatStringsSep "," (map (r: r.destination) acl.egress);
 in
 assert lib.assertMsg (failed default == [ ])
@@ -126,6 +133,8 @@ assert lib.all (range: lib.hasInfix range egressDestinations) [
   "fc00::/7"
 ];
 assert (lib.head acl.ingress).destination_port == "6100";
+# Computers get no /dev/incus.
+assert profile.config."security.devlxd" == "false";
 # Ordering and the nspawn mounts.
 assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-api.after;
 assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-worker.requires;

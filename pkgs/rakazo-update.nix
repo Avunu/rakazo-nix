@@ -110,6 +110,12 @@ writeShellApplication {
       github "commits/$1" 2>/dev/null | jq -re .sha
     }
 
+    # What may be written into flake.nix: a plain release tag or a full commit. A tag
+    # name is upstream's to choose and ends up in a sed replacement and a URL.
+    valid_ref() {
+      [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ || $1 =~ ^[0-9a-f]{40}$ ]]
+    }
+
     # ref is what flake.nix names: a release tag, or a full commit.
     ref="" version=""
     if [ -n "$target" ]; then
@@ -120,6 +126,7 @@ writeShellApplication {
         # Accept a short commit, but always write the full one.
         *) ref=$full ;;
       esac
+      valid_ref "$ref" || die "$ref is not a release tag like v1.2.3 or a commit"
       target=$full
       if ! both_published "$target"; then
         die "the images for $ref aren't published yet (app:sha-$target and computer:sha-$target).
@@ -131,6 +138,10 @@ writeShellApplication {
         jq -r '.[] | select((.draft or .prerelease) | not) | .tag_name') ||
         die "could not reach GitHub to list $repo releases"
       for tag in $tags; do
+        if ! valid_ref "$tag"; then
+          echo "rakazo-update: skipping the release tag '$tag', it is not like v1.2.3" >&2
+          continue
+        fi
         rev=$(commit_of "$tag") || die "can't find the commit of release $tag"
         if [ "$rev" = "$current" ] || both_published "$rev"; then
           ref=$tag version=''${tag#v} target=$rev

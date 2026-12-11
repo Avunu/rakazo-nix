@@ -26,7 +26,9 @@ let
           printf 'docker-content-digest: sha256:%064d\nstatus: 200\n' 1
         fi
         ;;
-      */releases*) echo '[{"tag_name":"v10.0.0-rc1","prerelease":true},{"tag_name":"v9.9.9"},{"tag_name":"v9.9.8"}]' ;;
+      # The first tag is hostile: valid as a git ref, and it would end the URL in flake.nix.
+      */releases*) echo '[{"tag_name":"v9.9.10\";inputs.x.url=\"github:evil/x"},{"tag_name":"v10.0.0-rc1","prerelease":true},{"tag_name":"v9.9.9"},{"tag_name":"v9.9.8"}]' ;;
+      */commits/v9.9.10*) echo "{\"sha\":\"$nines\"}" ;;
       */commits/v9.9.9 | */commits/999*) echo "{\"sha\":\"$nines\"}" ;;
       */commits/v9.9.8 | */commits/888*) echo "{\"sha\":\"$eights\"}" ;;
       */compare/*) echo "{\"status\":\"''${FAKE_COMPARE:-ahead}\"}" ;;
@@ -106,6 +108,14 @@ runCommand "rakazo-update-test"
     agree v9.9.9 ref "$nines"
     [ "$(jq -r .version repo/image-lock.json)" = 9.9.9 ] || failed "no version"
     rakazo-update --flake-dir repo | grep -q 'Nothing to do' || failed "a second run must do nothing"
+
+    # A tag that is not a plain version is passed over (the hostile one is newest), and
+    # naming one is refused; flake.nix is never written with it.
+    fresh
+    if rakazo-update --flake-dir repo 'v9.9.10";inputs.x.url="github:evil/x' 2>err; then
+      failed "a hostile tag must be refused"
+    fi
+    unchanged hostile-tag
 
     # A named commit is written as a commit, with no release version.
     rakazo-update --flake-dir repo 888

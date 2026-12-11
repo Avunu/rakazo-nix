@@ -189,6 +189,11 @@ let
     '';
   };
 
+  # What the api and worker wait for. Without the migration, the secrets check (which
+  # the migration otherwise pulls in) is still run before they start.
+  startRequires =
+    if cfg.migrate.enable then [ "rakazo-migrate.service" ] else [ "rakazo-secrets-valid.service" ];
+
   # The worker writes a heartbeat to its private /tmp; upstream's own check reads it.
   workerHealthCheck = "${nodejs}/bin/node ${app}/apps/worker/dist/health-check.js";
   waitWorker = pkgs.writeShellScript "rakazo-wait-worker" ''
@@ -752,6 +757,8 @@ in
         local all rakazo peer map=rakazo-owner
         host all rakazo all reject
         local rakazo rakazo_app scram-sha-256
+        local all rakazo_app reject
+        host all rakazo_app all reject
       '';
       identMap = ''
         rakazo-owner rakazo-migrate rakazo
@@ -841,15 +848,17 @@ in
         }
         // hardenNode [ snapshotDir ]
         // secretsFor "migrate" [ "DATABASE_URL" ] (
-          if cfg.migrate.enable then lib.getExe migrateFlow else "${pkgs.coreutils}/bin/true"
+          # Also with migrate.enable = false: the api and worker then do not wait for it,
+          # and `systemctl start rakazo-migrate` is how it is run by hand.
+          lib.getExe migrateFlow
         );
       };
 
       rakazo-api = {
         description = "Rakazo API";
         partOf = [ "rakazo.target" ];
-        requires = lib.optional cfg.migrate.enable "rakazo-migrate.service";
-        after = [ "rakazo-migrate.service" ];
+        requires = startRequires;
+        after = [ "rakazo-migrate.service" ] ++ lib.remove "rakazo-migrate.service" startRequires;
         environment = apiEnvironment;
         serviceConfig = {
           User = "rakazo";
@@ -872,8 +881,8 @@ in
       rakazo-worker = {
         description = "Rakazo background worker";
         partOf = [ "rakazo.target" ];
-        requires = lib.optional cfg.migrate.enable "rakazo-migrate.service";
-        after = [ "rakazo-migrate.service" ];
+        requires = startRequires;
+        after = [ "rakazo-migrate.service" ] ++ lib.remove "rakazo-migrate.service" startRequires;
         environment = workerEnvironment;
         serviceConfig = {
           User = "rakazo";

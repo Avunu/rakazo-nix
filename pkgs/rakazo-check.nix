@@ -225,8 +225,9 @@ writeShellApplication {
           "if you never logged in, 'sudo beeper-bridge-login $beeper_token', then 'sudo systemctl start beeper-bridge'; otherwise read 'journalctl -u beeper-bridge'"
       fi
       if [ -r "$bridge_key" ]; then
-        body=$(curl -sS --max-time 15 -w '\n%{http_code}' \
-          -H "authorization: Bearer $(cat "$bridge_key")" "$bridge_url/health" 2>/dev/null) ||
+        # The key goes in on stdin: in the arguments, every local user could read it.
+        body=$(printf 'authorization: Bearer %s\n' "$(cat "$bridge_key")" |
+          curl -sS --max-time 15 -w '\n%{http_code}' -H @- "$bridge_url/health" 2>/dev/null) ||
           fail beeper "the bridge at $bridge_url does not answer" "read 'journalctl -u beeper-bridge'"
         code=''${body##*$'\n'}
         body=''${body%$'\n'*}
