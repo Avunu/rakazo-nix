@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Moves pins/desktop.json (the desktop app and the CLI) after rakazo-update moves the
+# upstream pin. rakazo-update runs this with RAKAZO_REV, RAKAZO_VERSION and
+# RAKAZO_FLAKE_DIR set; it needs curl, jq and coreutils.
+#
+# Nothing is downloaded to be hashed: GitHub publishes each release asset's sha256 and
+# npm each tarball's sha512, and the next build checks the bytes against them.
+set -euo pipefail
+
+: "${RAKAZO_REV:?}" "${RAKAZO_FLAKE_DIR:?}"
+version=${RAKAZO_VERSION:-}
+pin=$RAKAZO_FLAKE_DIR/pins/desktop.json
+
+die() {
+  echo "update-hooks/desktop: $*" >&2
+  exit 1
+}
+
+# A plain commit has no release, so there is no app to download for it.
+if [ -z "$version" ]; then
+  echo "update-hooks/desktop: $RAKAZO_REV is not a release; pins/desktop.json stays at the last one" >&2
+  exit 0
+fi
+
+release=$(curl -fsS -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/elie222/rakazo/releases/tags/v$version") ||
+  die "could not read release v$version from GitHub"
+digest=$(jq -r --arg name "Rakazo-$version.AppImage" \
+  '[.assets[] | select(.name == $name) | .digest][0] // empty' <<<"$release")
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] ||
+  die "release v$version has no Rakazo-$version.AppImage with a sha256 digest (still uploading?)"
+hex=${digest#sha256:}
+app_hash=sha256-$(printf '%s' "${hex^^}" | basenc --base16 -d | base64 -w0)
+
+# The CLI has its own version number: the one in the release's source.
+cli_version=$(curl -fsS "https://raw.githubusercontent.com/elie222/rakazo/$RAKAZO_REV/apps/cli/package.json" |
+  jq -re .version) || die "could not read the CLI's version at $RAKAZO_REV"
+cli_hash=$(curl -fsS "https://registry.npmjs.org/@rakazo/cli/$cli_version" | jq -re .dist.integrity) ||
+  die "@rakazo/cli $cli_version is not on npm"
+[[ $cli_hash == sha512-* ]] || die "npm gave no sha512 for @rakazo/cli $cli_version"
+
+mkdir -p "$RAKAZO_FLAKE_DIR/pins"
+new=$(jq -n --arg v "$version" --arg ah "$app_hash" --arg cv "$cli_version" --arg ch "$cli_hash" \
+  '{version: $v, appimage: {hash: $ah}, cli: {version: $cv, hash: $ch}}')
+printf '%s\n' "$new" >"$pin"
