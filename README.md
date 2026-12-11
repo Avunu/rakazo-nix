@@ -29,7 +29,7 @@ the bot computers: the supervisor starts each one as a Docker container. Nothing
 ## Install
 
 Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input in
-its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input or a
+its `flake.nix` and `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input or a
 `rakazo-nix.inputs.rakazo.follows` line. Leave `services.rakazo-nix.upstream` and `services.rakazo-nix.package` to the flake. The
 module refuses to build if the upstream commit differs from `image-lock.json`.
 
@@ -493,9 +493,9 @@ Without the old `ENCRYPTION_KEY`, the restored credentials can't be decrypted.
 
 ## Upgrading
 
-Upgrading is done in a checkout of this repo, not on `/etc/nixos`. Upstream publishes images for
-each commit on main about 5 to 10 minutes after it merges, and a cancelled build never publishes
-any. `rakazo-update` only moves you to a commit whose images exist.
+Upgrading is done in a checkout of this repo, not on `/etc/nixos`. The pin follows upstream's
+release tags. Upstream publishes images for each commit a few minutes after it merges, and
+`rakazo-update` only moves to a release whose images exist.
 
 1. **Back up first.** `sudo systemctl start rakazo-backup`. Database migrations run forward in the
    `rakazo-migrate` unit before the API starts, and are one-way: going back a generation restores
@@ -504,18 +504,20 @@ any. `rakazo-update` only moves you to a commit whose images exist.
 2. **Run the update** in your checkout of this repo (it needs no root):
 
    ```sh
-   rakazo-update                 # newest commit on main with published images
-   rakazo-update 64c9b64         # or a specific commit; refused if its images are missing
+   rakazo-update                 # newest release with published images
+   rakazo-update v0.26.0         # a release, or a commit; refused if its images are missing
    rakazo-update --dry-run       # just show what it would pick
    ```
 
-   It checks that both the app and the bot computer images are published, moves the `rakazo` input
-   in `flake.lock`, writes `image-lock.json` (the commit, the digests, and the bot computer image's
-   Nix hash), and then builds the drift check. The app and Postgres digests are references for the
-   drift check only: the server is built from source, and Postgres comes from nixpkgs. The bot
-   computer image is the only image the module fetches. The first run can take a while if that
-   image changed. It never commits, pushes or rebuilds. If anything goes wrong, both files are put
-   back exactly as they were.
+   It checks that both the app and the bot computer images are published, writes the new tag (or
+   commit) into `flake.nix`, moves the `rakazo` entry in `flake.lock`, writes `image-lock.json` (the
+   commit, the release, the digests, and the bot computer image's Nix hash), and then builds the
+   drift check. The app and Postgres digests are references for the drift check only: the server is
+   built from source, and Postgres comes from nixpkgs. The bot computer image is the only image the
+   module fetches. The first run can take a while if that image changed. Executables in
+   `update-hooks/` then run, to move whatever else follows the pin. It never commits, pushes or
+   rebuilds, and it never moves the pin back unless you name an older tag or commit. If anything
+   goes wrong, every file is put back exactly as it was.
 3. **Review, commit and push.** `git diff` shows the new commit, digests and hashes.
 4. **Rebuild the host** (`sudo nixos-rebuild switch --flake /etc/nixos`, or your usual route). The
    build compiles the new server from the pinned commit and fetches the bot computer image first. The

@@ -22,17 +22,21 @@ writeShellApplication {
   text = ''
     usage() {
       cat <<'EOF'
-    Usage: rakazo-update [--flake-dir DIR] [--dry-run] [COMMIT]
+    Usage: rakazo-update [--flake-dir DIR] [--dry-run] [TAG|COMMIT]
 
-    Run in a checkout of the rakazo-nixos repo (default: the current directory).
-    Moves the pinned upstream Rakazo commit: picks the newest commit on upstream
-    main whose images are published (or checks COMMIT), then writes
-    image-lock.json (digests, and the bot computer image's Nix hash) and flake.lock.
-    The server itself is built from the commit's pnpm lock, so moving flake.lock
-    moves it.
+    Run in a checkout of the rakazo-nix repo (default: the current directory).
+    Moves the pinned upstream Rakazo: picks the newest upstream release whose
+    images are published (or checks TAG or COMMIT), then writes flake.nix (the
+    rakazo input), flake.lock and image-lock.json (the commit, the digests and the
+    bot computer image's Nix hash). The server itself is built from the commit's
+    pnpm lock, so moving the input moves it.
+
+    Then every executable in update-hooks/ runs, with RAKAZO_REV, RAKAZO_VERSION
+    (empty for a plain commit) and RAKAZO_FLAKE_DIR set, to move whatever else
+    follows the pin. A hook writes only under pins/.
 
     If upstream's Compose file no longer matches lib/manifest.nix it refuses,
-    prints the difference and puts both files back byte for byte. Any other
+    prints the difference and puts every file back byte for byte. Any other
     failure does the same. It never commits, pushes or rebuilds, and needs no root.
     EOF
     }
@@ -92,75 +96,105 @@ writeShellApplication {
 
     lockfile=$flake_dir/image-lock.json
     flakelock=$flake_dir/flake.lock
-    [ -f "$lockfile" ] && [ -f "$flakelock" ] && [ -f "$flake_dir/flake.nix" ] ||
-      die "no flake.nix, flake.lock and image-lock.json in $flake_dir; run this in a checkout of the rakazo-nixos repo"
+    flakenix=$flake_dir/flake.nix
+    [ -f "$lockfile" ] && [ -f "$flakelock" ] && [ -f "$flakenix" ] ||
+      die "no flake.nix, flake.lock and image-lock.json in $flake_dir; run this in a checkout of the rakazo-nix repo"
     current=$(jq -re .rev "$lockfile") || die "$lockfile has no rev"
+    input='url = "github:'$repo'/'
+    [ "$(grep -cF "$input" "$flakenix")" = 1 ] ||
+      die "$flakenix must name the rakazo input once, as $input<tag or commit>\";"
 
+    # commit_of <tag or commit>: the full commit it names.
+    commit_of() {
+      github "commits/$1" 2>/dev/null | jq -re .sha
+    }
+
+    # ref is what flake.nix names: a release tag, or a full commit.
+    ref="" version=""
     if [ -n "$target" ]; then
-      # Accept a short commit, but always write the full one.
-      full=$(github "commits/$target" 2>/dev/null | jq -re .sha) ||
-        die "can't find commit $target in $repo on GitHub (or GitHub is unreachable)"
+      full=$(commit_of "$target") ||
+        die "can't find $target in $repo on GitHub (or GitHub is unreachable)"
+      case $target in
+        v[0-9]*) ref=$target version=''${target#v} ;;
+        # Accept a short commit, but always write the full one.
+        *) ref=$full ;;
+      esac
       target=$full
       if ! both_published "$target"; then
-        die "the images for $target aren't published yet (app:sha-$target and computer:sha-$target).
+        die "the images for $ref aren't published yet (app:sha-$target and computer:sha-$target).
     Upstream publishes them 5 to 10 minutes after a merge, and a cancelled build never does.
-    Try again in about 10 minutes, or run rakazo-update without a commit to pick the newest published one."
+    Try again in about 10 minutes, or run rakazo-update with no argument to pick the newest published release."
       fi
     else
-      revs=$(github "commits?sha=main&per_page=30" | jq -r '.[].sha') ||
-        die "could not reach GitHub to list $repo commits"
-      for rev in $revs; do
-        # Newest first: reaching the current pin means nothing newer is
-        # published, and going on would move the pin backwards.
-        if [ "$rev" = "$current" ]; then
-          target=$current
+      tags=$(github "releases?per_page=10" |
+        jq -r '.[] | select((.draft or .prerelease) | not) | .tag_name') ||
+        die "could not reach GitHub to list $repo releases"
+      for tag in $tags; do
+        rev=$(commit_of "$tag") || die "can't find the commit of release $tag"
+        if [ "$rev" = "$current" ] || both_published "$rev"; then
+          ref=$tag version=''${tag#v} target=$rev
           break
         fi
-        if both_published "$rev"; then
-          target=$rev
-          break
-        fi
-        echo "rakazo-update: skipping $rev, its images aren't published (yet)" >&2
+        echo "rakazo-update: skipping $tag, its images aren't published (yet)" >&2
       done
-      [ -n "$target" ] || die "none of the 30 newest main commits has published images; try again later"
+      [ -n "$target" ] || die "none of the newest releases has published images; try again later"
+      if [ "$target" != "$current" ]; then
+        # The pin may be a commit newer than any release: never move it back unasked.
+        relation=$(github "compare/$current...$target" | jq -r .status) ||
+          die "could not compare $ref with the current pin"
+        if [ "$relation" = behind ]; then
+          echo "The pin ($current) is ahead of the newest release, $ref. Nothing to do."
+          exit 0
+        fi
+      fi
     fi
 
-    if [ "$target" = "$current" ]; then
-      echo "Already at $current. Nothing to do."
+    if [ "$target" = "$current" ] && grep -qF "$input$ref\"" "$flakenix"; then
+      echo "Already at $ref ($current). Nothing to do."
       exit 0
     fi
 
     echo "current: $current"
-    echo "new:     $target  (images published)"
+    echo "new:     $target  ($ref, images published)"
     if [ "$dry_run" = 1 ]; then
       echo "Dry run: nothing changed."
       exit 0
     fi
 
-    # Put both files back, byte for byte, unless we reach the end. Written in
+    # Put every file back, byte for byte, unless we reach the end. Written in
     # place so a read-only directory with writable files still works.
     snapshot=$(mktemp -d)
     cp -p "$lockfile" "$snapshot/image-lock.json"
     cp -p "$flakelock" "$snapshot/flake.lock"
+    cp -p "$flakenix" "$snapshot/flake.nix"
+    if [ -d "$flake_dir/pins" ]; then cp -a "$flake_dir/pins" "$snapshot/pins"; fi
     finished=0
     cleanup() {
       if [ "$finished" = 0 ]; then
         cat "$snapshot/image-lock.json" >"$lockfile"
         cat "$snapshot/flake.lock" >"$flakelock"
-        echo "rakazo-update: failed; $lockfile and $flakelock are back as they were" >&2
+        cat "$snapshot/flake.nix" >"$flakenix"
+        rm -rf "$flake_dir/pins"
+        if [ -d "$snapshot/pins" ]; then cp -a "$snapshot/pins" "$flake_dir/pins"; fi
+        echo "rakazo-update: failed; flake.nix, flake.lock, image-lock.json and pins/ are back as they were" >&2
       fi
       rm -rf "$snapshot"
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM HUP
 
-    # 1. Move the flake.lock entry for the rakazo input to the new commit.
-    #    flake.nix keeps naming the input without a commit, so the lock is
-    #    what pins it.
+    # 1. Move the rakazo input to the new commit: the URL in flake.nix, and both
+    #    halves of its flake.lock entry. Moving the lock alone would not last: Nix
+    #    re-locks an input whose URL disagrees with the lock, back to the old rev.
     fetched=$(nix_ flake prefetch "github:$repo/$target" --json) ||
       die "could not fetch $repo at $target"
-    jq -S --argjson f "$fetched" '
-      .nodes[.nodes.root.inputs.rakazo].locked = ($f.locked + {narHash: $f.hash})' \
+    sed "s|\($input\)[^\"]*\"|\1$ref\"|" "$snapshot/flake.nix" >"$flakenix"
+    kind=rev
+    [ -z "$version" ] || kind=ref
+    jq -S --argjson f "$fetched" --arg kind "$kind" --arg ref "$ref" '
+      .nodes[.nodes.root.inputs.rakazo] |= (
+        .locked = ($f.locked + {narHash: $f.hash})
+        | .original |= (del(.rev, .ref) + {($kind): $ref}))' \
       "$snapshot/flake.lock" >"$flakelock"
     src=$(jq -r .storePath <<<"$fetched")
 
@@ -176,10 +210,11 @@ writeShellApplication {
     pg_digest=''${pg#*@}
     # write_lock <computer hash>
     write_lock() {
-      jq --arg rev "$target" \
+      jq --arg rev "$target" --arg version "$version" \
         --arg ad "$app_digest" --arg cd "$computer_digest" --arg ch "$1" \
         --arg pt "$pg_tag" --arg pd "$pg_digest" '
         .rev = $rev
+        | (if $version == "" then del(.version) else .version = $version end)
         | .images.app |= (.tag = "sha-" + $rev | .digest = $ad)
         | .images.computer |= (.tag = "sha-" + $rev | .digest = $cd | .hash = $ch)
         | .images.postgres |= (.tag = $pt | .digest = $pd)' \
@@ -232,12 +267,19 @@ writeShellApplication {
     fi
     write_lock "$computer_hash"
 
+    # 5. Whatever else follows the pin.
+    for hook in "$flake_dir"/update-hooks/*; do
+      [ -x "$hook" ] || continue
+      RAKAZO_REV=$target RAKAZO_VERSION=$version RAKAZO_FLAKE_DIR=$(realpath "$flake_dir") "$hook" ||
+        die "$hook failed"
+    done
+
     finished=1
     cat <<EOF
 
     Moved rakazo from $current
-                   to $target
-    Changed: image-lock.json and flake.lock (nothing is committed or rebuilt).
+                   to $target ($ref)
+    Changed: flake.nix, flake.lock and image-lock.json (nothing is committed or rebuilt).
 
     Next:
       git diff                    # review the new computer image digest
@@ -245,7 +287,7 @@ writeShellApplication {
       git commit, push, then rebuild the host
       rakazo-check
 
-    To undo before committing: git checkout image-lock.json flake.lock
+    To undo before committing: git checkout flake.nix flake.lock image-lock.json pins
     After rebuilding, 'sudo nixos-rebuild switch --rollback' returns to the old version.
     EOF
   '';
