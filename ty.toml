@@ -1,0 +1,9 @@
+# `ty check`, from the dev shell, which has the Python packages these files import.
+[environment]
+# The oldest interpreter this code runs under (see ruff.toml).
+python-version = "3.11"
+extra-paths = ["pkgs/beeper-bridge", "py/rakazo_nix_tools"]
+
+[analysis]
+# Beeper's SDK is built by pkgs/beeper-bridge and is not in nixpkgs.
+allowed-unresolved-imports = ["beeper_desktop_api", "beeper_desktop_api.**"]

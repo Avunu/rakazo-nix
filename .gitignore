@@ -1,2 +1,11 @@
-result
-result-*
+# nix build
+/result
+/result-*
+
+# direnv (.envrc: the dev shell for working on rakazo-nix itself)
+/.direnv/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
