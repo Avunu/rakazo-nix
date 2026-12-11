@@ -20,21 +20,21 @@ let
     mkOption
     types
     ;
-  cfg = config.services.meetings;
+  cfg = config.services.rakazo-nix.meetings;
   home = config.users.users.${cfg.user}.home;
   group = config.users.users.${cfg.user}.group;
 
   meeting-transcribe = pkgs.callPackage ../../pkgs/meeting-transcribe.nix { };
   meeting-notify = pkgs.callPackage ../../pkgs/meeting-notify.nix { };
 
-  # As in rakazo.nix: a string, so a secret file is never copied into the
+  # As in connectors.nix: a string, so a secret file is never copied into the
   # world-readable Nix store.
   absolutePath = types.addCheck types.str (lib.hasPrefix "/") // {
     description = "absolute path (as a string, so the file is not copied into the Nix store)";
   };
 in
 {
-  options.services.meetings = {
+  options.services.rakazo-nix.meetings = {
     enable = mkEnableOption "meeting transcription into Markdown for agents";
 
     user = mkOption {

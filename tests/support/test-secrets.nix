@@ -1,7 +1,7 @@
 # Test-only: stands in for agenix in the VM tests. A oneshot writes the
 # secrets file with `rakazo-secrets generate` before anything reads it, so
 # the values are random at boot and never in the Nix store, and points
-# `services.rakazo.secretsFile` at it. The bridge key is made the same way.
+# `services.rakazo-nix.secretsFile` at it.
 { pkgs, ... }:
 let
   rakazo-secrets = pkgs.callPackage ../../pkgs/rakazo-secrets.nix { };
@@ -18,18 +18,12 @@ let
   ];
 in
 {
-  services.rakazo = {
-    secretsFile = "${dir}/rakazo.env";
-    beeperBridge.keyFile = "${dir}/beeper-bridge.key";
-  };
+  services.rakazo-nix.secretsFile = "${dir}/rakazo.env";
 
   systemd.services.rakazo-test-secrets = {
     description = "Write test secrets, as agenix would decrypt them";
     wantedBy = [ "multi-user.target" ];
-    before = [
-      "rakazo.target"
-      "beeper-bridge.service"
-    ]
+    before = [ "rakazo.target" ]
     ++ map (s: "${s}.service") readers;
     serviceConfig = {
       Type = "oneshot";
@@ -38,7 +32,6 @@ in
     };
     script = ''
       ${rakazo-secrets}/bin/rakazo-secrets generate ${dir}/rakazo.env
-      [ -s ${dir}/beeper-bridge.key ] || ${pkgs.openssl}/bin/openssl rand -hex 32 >${dir}/beeper-bridge.key
     '';
   };
 }

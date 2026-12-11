@@ -57,7 +57,7 @@ writeShellApplication {
       if beeperDesktopService then
         "'run \"systemctl --user restart beeper-desktop\" as yourself, and read \"journalctl --user -u beeper-desktop\" if it keeps stopping'"
       else
-        "'open Beeper Desktop, and set services.rakazo.beeperBridge.desktop.enable so a rebuild cannot leave it closed'"
+        "'open Beeper Desktop, and set services.rakazo-nix.connectors.beeper.desktop.enable so a rebuild cannot leave it closed'"
     }
     desktop_user=${if beeperDesktopService && beeperDesktopUser != null then beeperDesktopUser else ""}
     export RAKAZO_SECRETS_OWNER=''${RAKAZO_SECRETS_OWNER:-0}
@@ -87,15 +87,15 @@ writeShellApplication {
       if ! version=$(docker_get http://docker/version 2>/dev/null); then
         if [ -S "$socket" ] && ! [ -w "$socket" ]; then
           fail docker "no permission to use $socket" \
-            "add yourself to services.rakazo.dockerUsers and log in again, or run with sudo"
+            "add yourself to services.rakazo-nix.dockerUsers and log in again, or run with sudo"
         fi
         fail docker "no Docker daemon answering on $socket" \
-          "check 'systemctl status docker.service' and that services.rakazo.enable is set"
+          "check 'systemctl status docker.service' and that services.rakazo-nix.enable is set"
       fi
       api=$(jq -r .ApiVersion <<<"$version")
       if jq -e '.Components[] | select(.Name == "Podman Engine")' <<<"$version" >/dev/null; then
         fail docker "$socket is Podman's Docker-compatible socket (API $api), not Docker" \
-          "enable services.rakazo and rebuild; it switches the socket to real Docker"
+          "enable services.rakazo-nix and rebuild; it switches the socket to real Docker"
       fi
       engine=$(jq -r '.Components[] | select(.Name == "Engine") | .Version' <<<"$version")
       # Bot homes mount volume subpaths, which arrived in API 1.45.
@@ -110,7 +110,7 @@ writeShellApplication {
       local problem uid perms
       if ! [ -e "$secrets" ]; then
         fail secrets "$secrets does not exist" \
-          "check that agenix decrypted it ('systemctl status agenix' or the activation log) and that services.rakazo.secretsFile points at it"
+          "check that agenix decrypted it ('systemctl status agenix' or the activation log) and that services.rakazo-nix.secretsFile points at it"
       fi
       if [ -r "$secrets" ]; then
         problem=$(rakazo-secrets validate "$secrets" 2>&1 >/dev/null) ||
@@ -149,7 +149,7 @@ writeShellApplication {
         grep -E '^(0\.0\.0\.0|\*|\[::\]):(5432|3100|5173|7091)$' || true)
       if [ -n "$exposed" ]; then
         fail stack "a Rakazo port listens on a non-loopback address ($(echo "$exposed" | paste -sd, -))" \
-          "check services.rakazo's ports and the database's listen_addresses; Rakazo must only listen on 127.0.0.1"
+          "check services.rakazo-nix's ports and the database's listen_addresses; Rakazo must only listen on 127.0.0.1"
       fi
       ok stack "$what"
     }
@@ -186,7 +186,7 @@ writeShellApplication {
       local newest age
       [ -n "$backup_dir" ] || return 0
       if ! [ -r "$backup_dir" ]; then
-        warn backups "can't read $backup_dir" "run with sudo, or check that services.rakazo.backup.enable is set"
+        warn backups "can't read $backup_dir" "run with sudo, or check that services.rakazo-nix.backup.enable is set"
         return 0
       fi
       newest=$(find "$backup_dir" -mindepth 1 -maxdepth 1 -type d -name '2*' -printf '%T@\n' | sort -n | tail -n 1)

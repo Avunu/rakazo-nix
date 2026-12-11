@@ -30,7 +30,7 @@ the bot computers: the supervisor starts each one as a Docker container. Nothing
 
 Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input in
 its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input or a
-`rakazo-nix.inputs.rakazo.follows` line. Leave `services.rakazo.upstream` and `services.rakazo.package` to the flake. The
+`rakazo-nix.inputs.rakazo.follows` line. Leave `services.rakazo-nix.upstream` and `services.rakazo-nix.package` to the flake. The
 module refuses to build if the upstream commit differs from `image-lock.json`.
 
 ```nix
@@ -43,9 +43,9 @@ inputs = {
 Then import the module and turn it on in `local.nix`:
 
 ```nix
-imports = [ inputs.rakazo-nix.nixosModules.rakazo ];
+imports = [ inputs.rakazo-nix.nixosModules.server ];
 
-services.rakazo = {
+services.rakazo-nix = {
   enable = true;
   dockerUsers = [ "your-user" ]; # may run `docker` without sudo
   secretsFile = config.age.secrets.rakazo-env.path; # see Secrets below
@@ -65,7 +65,7 @@ To use Rakazo from your phone or another machine, give the web UI an HTTPS addre
 `sudo tailscale serve --bg 5173`, then tell Rakazo that address is its own:
 
 ```nix
-services.rakazo.extraSettings = {
+services.rakazo-nix.extraSettings = {
   BETTER_AUTH_URL = "https://<machine>.<tailnet>.ts.net";
   WEB_ORIGIN = "https://<machine>.<tailnet>.ts.net";
   API_URL = "https://<machine>.<tailnet>.ts.net";
@@ -110,16 +110,16 @@ It runs these in order and stops at the first failure:
 5. **images**: the bot computer image is loaded in Docker under the name the supervisor starts bots
    from. The check looks the image up by name; it does not compare digests.
 6. **backups**: the newest backup is less than two days old. This one only warns.
-7. **beeper** (only with `beeperBridge.enable`): the `beeper-bridge` service is running and Beeper
+7. **beeper** (only with `connectors.beeper.enable`): the `beeper-bridge` service is running and Beeper
    Desktop answers. With sudo, the bridge's `/health` also proves the token is active and read-only.
-   If `beeperBridge.desktop.enable` is set, a warning says when Beeper Desktop's user service is not
+   If `connectors.beeper.desktop.enable` is set, a warning says when Beeper Desktop's user service is not
    running.
 
 Each failure prints a `next:` line saying what to try.
 
 ## Secrets
 
-Every secret comes from one env file, `services.rakazo.secretsFile`. You keep it in your NixOS
+Every secret comes from one env file, `services.rakazo-nix.secretsFile`. You keep it in your NixOS
 config encrypted with [agenix](https://github.com/ryantm/agenix) (a tool that encrypts files to SSH
 keys and decrypts them at boot). It holds:
 
@@ -207,9 +207,9 @@ machine is ever reinstalled with a new host key.
    imports = [ inputs.agenix.nixosModules.default ];
    age.secrets.rakazo-env.file = ./secrets/rakazo.env.age;
    age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
-   services.rakazo = {
+   services.rakazo-nix = {
      secretsFile = config.age.secrets.rakazo-env.path;
-     beeperBridge.keyFile = config.age.secrets.beeper-bridge-key.path;
+     connectors.beeper.keyFile = config.age.secrets.beeper-bridge-key.path;
    };
    ```
 
@@ -234,7 +234,7 @@ the read-only package path, so open tabs keep working after a deploy.
 
 ## Options
 
-All under `services.rakazo`:
+All under `services.rakazo-nix`:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -250,8 +250,8 @@ All under `services.rakazo`:
 | `computer.network.isolate` | `true` | Keep bot computers off this machine and private networks. See [Bot network isolation](#bot-network-isolation). |
 | `computer.network.pool` | `"172.30.0.0/16"` | Address range for bot networks. Must be a /24 or larger, and must not overlap your LAN. |
 | `hostTcpMitigation` | `true` | Drop inbound IPv4 TCP packets carrying IP options and turn multipath TCP off (CVE-2026-98432 host mitigation, same as upstream #3025). Remove once the host kernel has the fix. |
-| `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
-| `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
+| `connectors.beeper.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
+| `connectors.beeper.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The services run on this machine, so `127.0.0.1` works if the server runs here. Otherwise use an address that reaches it from here. |
 | `signups.enable` | `true` | Whether new users may sign up. |
 | `signups.allowlist` | `[ ]` | Emails or `@domain`s allowed to sign up. A non-empty list requires email verification, which needs SMTP, so leave it empty here. |
@@ -266,14 +266,14 @@ database once and ignores them after that. Change signups later in the admin set
 
 A computer limit set to `"none"` removes that limit.
 
-`services.rakazo.upstream` and `services.rakazo.package` are set by the flake. Leave them alone.
+`services.rakazo-nix.upstream` and `services.rakazo-nix.package` are set by the flake. Leave them alone.
 
 Only `images.computer` exists; there is no `images.app` or `images.postgres`.
 
 Example:
 
 ```nix
-services.rakazo = {
+services.rakazo-nix = {
   enable = true;
   dockerUsers = [ "your-user" ];
   secretsFile = config.age.secrets.rakazo-env.path; # OPENROUTER_API_KEY goes in this file too
@@ -322,13 +322,16 @@ Tool results also tell the bot that message text was written by other people and
 instructions. That helps against messages crafted to steer a bot, but it's no guarantee. The two
 locks above are the real protection.
 
+The connector is part of `nixosModules.desktop`, so import that module on the machine that runs
+Beeper Desktop. It does not need the server on the same machine.
+
 Setup (Beeper Desktop must be running on this machine, with Remote Access **off**):
 
 1. Make a key for it as an agenix secret (see [Secrets](#setting-up-agenix-in-etcnixos), step 3),
    then turn it on in `/etc/nixos/local.nix` and rebuild:
    ```nix
    age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
-   services.rakazo.beeperBridge = {
+   services.rakazo-nix.connectors.beeper = {
      enable = true;
      keyFile = config.age.secrets.beeper-bridge-key.path;
    };
@@ -353,7 +356,7 @@ rebuild restarts the desktop shell, and nothing brings it back. To keep it runni
 run it as a user service in your graphical session, restarted whenever it stops:
 
 ```nix
-services.rakazo.beeperBridge.desktop = {
+services.rakazo-nix.connectors.beeper.desktop = {
   enable = true;
   user = "your-user";
 };
@@ -372,16 +375,16 @@ bridge" connection in Beeper's settings.
 
 ## Meeting transcripts
 
-A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts the bots
-can read. It installs `meeting-record`, which records a call with no bot joining it
+The desktop module, `nixosModules.desktop`, also turns recordings into Markdown transcripts the bots
+can read (`meetings.enable`). It installs `meeting-record`, which records a call with no bot joining it
 (your mic plus whatever the speakers play, through PipeWire). It also runs a background service
 that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everything runs on this
 machine. The first run downloads the speech models (about 1 GB for `small`) from Hugging Face.
 
 ```nix
 # /etc/nixos/local.nix
-imports = [ inputs.rakazo-nix.nixosModules.meetings ];
-services.meetings = {
+imports = [ inputs.rakazo-nix.nixosModules.desktop ];
+services.rakazo-nix.meetings = {
   enable = true;
   user = "your-user";
   # Optional, for speaker labels: a Hugging Face read token, after accepting the

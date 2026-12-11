@@ -32,7 +32,7 @@ testers.runNixOSTest {
       cores = 4;
       diskSize = 8192;
     };
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       images.computer = standin;
     };

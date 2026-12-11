@@ -48,11 +48,13 @@ testers.runNixOSTest {
     {
       imports = [
         nixosModules.server
+        nixosModules.desktop
         ./support/test-secrets.nix
+        ./support/test-connector-key.nix
       ];
-      services.rakazo = {
+      services.rakazo-nix = {
         enable = true;
-        beeperBridge.enable = true;
+        connectors.beeper.enable = true;
         # The stack never starts here, so a tiny stand-in keeps the image
         # option valid without pulling the real multi-GB image.
         images.computer = standin;

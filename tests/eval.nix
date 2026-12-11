@@ -20,6 +20,7 @@ let
       inherit system;
       modules = [
         rakazoModule
+        nixosModules.desktop
         {
           boot.loader.grub.device = "nodev";
           fileSystems."/" = {
@@ -39,14 +40,14 @@ let
       ];
     }).config;
   # What agenix gives a real host.
-  evalHost = evalHostWith { services.rakazo.secretsFile = secretsFile; };
+  evalHost = evalHostWith { services.rakazo-nix.secretsFile = secretsFile; };
 
   evaluates = config: builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
 
   failedAssertions = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
 
   enabled = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       dockerUsers = [ "alice" ];
     };
@@ -54,12 +55,12 @@ let
   };
   disabled = evalHost { };
   podmanSocketBack = evalHost {
-    services.rakazo.enable = true;
+    services.rakazo-nix.enable = true;
     virtualisation.podman.dockerSocket.enable = lib.mkOverride 10 true;
   };
 
   configured = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       computer.memory = "none";
       localModels = {
@@ -83,7 +84,7 @@ let
     };
   };
   altPort = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       apiPort = 4321;
     };
@@ -91,58 +92,85 @@ let
   # A local checkout has no rev; the lock pins the images, so evaluation
   # doesn't need one.
   noRev = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
-      upstream = lib.mkForce { outPath = enabled.services.rakazo.upstream.outPath; };
+      upstream = lib.mkForce { outPath = enabled.services.rakazo-nix.upstream.outPath; };
     };
   };
   notIsolated = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       computer.network.isolate = false;
     };
   };
   badPool = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       computer.network.pool = "172.30.0.0/25";
     };
   };
   # Secrets come only from secretsFile; there is no generated fallback.
-  noSecretsFile = evalHostWith { } { services.rakazo.enable = true; };
+  noSecretsFile = evalHostWith { } { services.rakazo-nix.enable = true; };
   # The bridges make no key of their own either.
   bridgeWithoutKey = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
-      beeperBridge.enable = true;
-      beeperBridge.keyFile = lib.mkForce null;
+      connectors.beeper.enable = true;
     };
   };
   bridgesWithKeys = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
-      beeperBridge = {
+      connectors.beeper = {
         enable = true;
         keyFile = "/run/agenix/beeper-bridge-key";
       };
     };
   };
 
+  # A user's machine: the desktop module and no server.
+  desktopOnly =
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        nixosModules.desktop
+        {
+          boot.loader.grub.device = "nodev";
+          fileSystems."/" = {
+            device = "/dev/null";
+            fsType = "ext4";
+          };
+          system.stateVersion = "26.11";
+          users.users.alice.isNormalUser = true;
+          services.rakazo-nix = {
+            connectors.beeper = {
+              enable = true;
+              keyFile = "/run/agenix/beeper-bridge-key";
+            };
+            meetings = {
+              enable = true;
+              user = "alice";
+            };
+          };
+        }
+      ];
+    }).config;
+
   # The lock and the upstream pin must agree: here upstream is moved while
   # the lock still records the old commit.
   otherCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   revMismatch = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       upstream = lib.mkForce {
-        outPath = enabled.services.rakazo.upstream.outPath;
+        outPath = enabled.services.rakazo-nix.upstream.outPath;
         rev = otherCommit;
       };
     };
   };
   # The images are packages: any image tarball can replace the computer image.
   swapped = evalHost {
-    services.rakazo = {
+    services.rakazo-nix = {
       enable = true;
       images.computer = nixpkgs.legacyPackages.${system}.runCommand "fake-computer-image" { } "touch $out";
     };
@@ -313,7 +341,7 @@ let
       && lib.elem "Z /var/lib/rakazo/appdata - rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
     (expect "the web's asset archive is a writable folder bound over the read-only package's" (
-      lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo.package}/apps/web/asset-archive"
+      lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo-nix.package}/apps/web/asset-archive"
         (unit enabled "web").serviceConfig.BindPaths
       && lib.elem "d /var/lib/rakazo/webassets 0700 rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
@@ -330,7 +358,7 @@ let
       ) (failedAssertions revMismatch)
     ))
     (expect "the computer image is a plain package that can be swapped" (
-      swapped.services.rakazo.images.computer.name == "fake-computer-image"
+      swapped.services.rakazo-nix.images.computer.name == "fake-computer-image"
       && evaluates swapped != ""
     ))
     (expect "secretsFile is required" (!(builtins.tryEval (evaluates noSecretsFile)).success))
@@ -338,7 +366,19 @@ let
       !(bridgesWithKeys.systemd.services ? beeper-bridge-key)
       && lib.elem "bridge-key:/run/agenix/beeper-bridge-key" bridgesWithKeys.systemd.services.beeper-bridge.serviceConfig.LoadCredential
       && evaluates bridgesWithKeys != ""
-      && lib.any (lib.hasInfix "beeperBridge.keyFile") (failedAssertions bridgeWithoutKey)
+      && lib.any (lib.hasInfix "connectors.beeper.keyFile") (failedAssertions bridgeWithoutKey)
+    ))
+    (expect "the desktop module alone runs the connector and no server" (
+      evaluates desktopOnly != ""
+      && desktopOnly.systemd.services ? beeper-bridge
+      && desktopOnly.systemd.services ? meeting-transcribe
+      && !(desktopOnly.systemd.services ? rakazo-api)
+      && !desktopOnly.virtualisation.docker.enable
+      && lib.elem "d /var/lib/rakazo 0755 root root -" desktopOnly.systemd.tmpfiles.rules
+    ))
+    (expect "a server host's rakazo-check also checks its connector" (
+      bridgesWithKeys.services.rakazo-nix.hostCheck.args.beeperBridgeUrl == "http://127.0.0.1:23380"
+      && enabled.services.rakazo-nix.hostCheck.args == { }
     ))
     (expect "the computer image loads before the supervisor and after every prune" (
       lib.elem "docker-prune.service" enabled.systemd.services.rakazo-computer-image.wantedBy
@@ -372,8 +412,8 @@ let
       && !(configured.systemd.timers ? rakazo-backup)
       && !(configured.systemd.services ? rakazo-backup)
     ))
-    (expect "Podman socket turned back on fails with a message naming services.rakazo" (
-      lib.any (lib.hasInfix "services.rakazo") (failedAssertions podmanSocketBack)
+    (expect "Podman socket turned back on fails with a message naming services.rakazo-nix" (
+      lib.any (lib.hasInfix "services.rakazo-nix") (failedAssertions podmanSocketBack)
     ))
   ];
 

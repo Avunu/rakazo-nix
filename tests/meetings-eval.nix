@@ -22,7 +22,7 @@ let
           };
           system.stateVersion = "26.11";
           users.users.alice.isNormalUser = true;
-          services.meetings = {
+          services.rakazo-nix.meetings = {
             enable = true;
             user = "alice";
           };
@@ -34,12 +34,12 @@ let
   evaluates = config: builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
 
   withToken = evalHost {
-    services.meetings.hfTokenFile = "/var/lib/meetings/hf-token";
-    services.meetings.recorder.voiceModel = "/etc/piper/voice/en_US-amy-medium.onnx";
+    services.rakazo-nix.meetings.hfTokenFile = "/var/lib/meetings/hf-token";
+    services.rakazo-nix.meetings.recorder.voiceModel = "/etc/piper/voice/en_US-amy-medium.onnx";
   };
   storeToken = builtins.tryEval (
     evaluates (evalHost {
-      services.meetings.hfTokenFile = ./meetings-eval.nix;
+      services.rakazo-nix.meetings.hfTokenFile = ./meetings-eval.nix;
     })
   );
 in

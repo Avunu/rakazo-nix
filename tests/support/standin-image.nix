@@ -1,5 +1,5 @@
 # A tiny Docker image that stands in for one of the multi-GB locked images,
-# so VM tests can override `services.rakazo.images.*` without pulling the
+# so VM tests can override `services.rakazo-nix.images.*` without pulling the
 # real ones: `nix flake check` must never fetch the real images.
 {
   dockerTools,

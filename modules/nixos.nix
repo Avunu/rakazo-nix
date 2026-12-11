@@ -5,7 +5,7 @@
   ...
 }:
 let
-  cfg = config.services.rakazo;
+  cfg = config.services.rakazo-nix;
   docker = config.virtualisation.docker.package;
   podman = config.virtualisation.podman;
   inherit (lib) mkOption types;
@@ -191,8 +191,6 @@ let
   tsx = "${app}/infra/sandboxes/supervisor/node_modules/tsx/dist/cli.mjs";
 
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
-  beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
-
   # Loads the pinned bot-computer image under the name the supervisor asks for, so bot
   # computers start without the supervisor pulling from the registry. It runs again
   # whenever the store path changes, and after every Docker prune (a prune with --all
@@ -207,8 +205,9 @@ let
   };
 
   # Upstream's secrets file is checked before anything that reads it starts.
-  rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix {
-    inherit rakazo-secrets;
+  rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix (
+    {
+      inherit rakazo-secrets;
     inherit (cfg)
       webPort
       apiPort
@@ -216,13 +215,9 @@ let
       ;
     inherit computerRef;
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
-    beeperBridgeUrl = if cfg.beeperBridge.enable then "http://127.0.0.1:${toString cfg.beeperBridge.port}" else "";
-    beeperBridgeKeyFile = if cfg.beeperBridge.keyFile == null then "" else cfg.beeperBridge.keyFile;
-    beeperTokenFile = cfg.beeperBridge.tokenFile;
-    beeperUrl = cfg.beeperBridge.beeperUrl;
-    beeperDesktopService = cfg.beeperBridge.desktop.enable;
-    beeperDesktopUser = cfg.beeperBridge.desktop.user;
-  };
+  }
+    // cfg.hostCheck.args
+  );
 
   # `rakazo status` and `rakazo logs` map service names to the Rakazo units.
   wrapper = pkgs.writeShellApplication {
@@ -358,7 +353,9 @@ let
   '';
 in
 {
-  options.services.rakazo = {
+  imports = [ ./common.nix ];
+
+  options.services.rakazo-nix = {
     enable = lib.mkEnableOption "Rakazo, run as native services on this host";
 
     upstream = mkOption {
@@ -612,62 +609,6 @@ in
         type = types.ints.positive;
         default = 7;
         description = "Backups older than this many days are deleted.";
-      };
-    };
-
-    beeperBridge = {
-      enable = lib.mkEnableOption ''
-        the read-only Beeper bridge: an MCP server on 127.0.0.1 that lets
-        bots find and read Beeper chats, with no way to send, edit or delete.
-        Get its Beeper token with `sudo beeper-bridge-login`, then give
-        Rakazo an HTTPS address for it with `tailscale serve`
-      '';
-      port = mkOption {
-        type = types.port;
-        default = 23380;
-        description = "Port on 127.0.0.1 the bridge listens on.";
-      };
-      beeperUrl = mkOption {
-        type = types.str;
-        default = "http://127.0.0.1:23373";
-        description = "Beeper Desktop API on this machine. Beeper Desktop must be running.";
-      };
-      tokenFile = mkOption {
-        type = absolutePath;
-        default = "${cfg.stateDir}/beeper-token";
-        defaultText = lib.literalExpression ''"''${config.services.rakazo.stateDir}/beeper-token"'';
-        description = ''
-          Beeper token with only the `read` scope, written by
-          `sudo beeper-bridge-login <this path>`. The bridge refuses to start
-          with any other scope, and waits (doesn't start) until the file exists.
-        '';
-      };
-      keyFile = mkOption {
-        type = types.nullOr absolutePath;
-        default = null;
-        example = lib.literalExpression "config.age.secrets.beeper-bridge-key.path";
-        description = ''
-          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
-          a root-only file, decrypted by agenix (make one with
-          `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
-          integration as the token. Required with `enable`.
-        '';
-      };
-      desktop = {
-        enable = lib.mkEnableOption ''
-          running Beeper Desktop as a user service in `user`'s graphical
-          session, restarted if it stops, so the bridge always has something
-          to read from. Started by hand from a launcher, Beeper dies with the
-          desktop shell when a rebuild restarts it, and nothing brings it back.
-          To quit it for real, `systemctl --user stop beeper-desktop`
-        '';
-        user = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-          example = "alice";
-          description = "The user whose graphical session runs Beeper Desktop. Required with `desktop.enable`.";
-        };
-        package = lib.mkPackageOption pkgs "beeper" { };
       };
     };
 
@@ -976,56 +917,6 @@ in
         };
       };
 
-      beeper-bridge = lib.mkIf cfg.beeperBridge.enable {
-        description = "Read-only Beeper bridge for Rakazo bots";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
-        unitConfig = {
-          ConditionPathExists = cfg.beeperBridge.tokenFile;
-          StartLimitIntervalSec = 0;
-        };
-        environment = {
-          BEEPER_BASE_URL = cfg.beeperBridge.beeperUrl;
-          BRIDGE_HOST = "127.0.0.1";
-          BRIDGE_PORT = toString cfg.beeperBridge.port;
-        };
-        serviceConfig = {
-          ExecStart = lib.getExe beeper-bridge;
-          LoadCredential = [
-            "beeper-token:${cfg.beeperBridge.tokenFile}"
-            "bridge-key:${cfg.beeperBridge.keyFile}"
-          ];
-          Restart = "on-failure";
-          RestartSec = 30;
-          RestartPreventExitStatus = 3;
-          DynamicUser = true;
-          IPAddressAllow = "localhost";
-          IPAddressDeny = "any";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          CapabilityBoundingSet = "";
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
-          PrivateDevices = true;
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectKernelLogs = true;
-          ProtectControlGroups = true;
-          ProtectClock = true;
-          ProtectHostname = true;
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          LockPersonality = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [ "@system-service" ];
-        };
-      };
-
       rakazo-backup = lib.mkIf cfg.backup.enable {
         description = "Back up Rakazo's database and app data";
         after = [ "rakazo.target" ];
@@ -1037,43 +928,11 @@ in
       };
     };
 
-    # Tied to the graphical session like the desktop shell: it starts with the
-    # session, stops at logout, and comes back if it exits for any reason.
-    # The start limit stops a crash loop (or a second copy started from a
-    # launcher, which exits at once) from respawning forever.
-    systemd.user.services.beeper-desktop = lib.mkIf (cfg.beeperBridge.enable && cfg.beeperBridge.desktop.enable) {
-      description = "Beeper Desktop, kept running for the Rakazo Beeper bridge";
-      wantedBy = [ "graphical-session.target" ];
-      partOf = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
-      unitConfig = {
-        ConditionUser = cfg.beeperBridge.desktop.user;
-        StartLimitIntervalSec = 120;
-        StartLimitBurst = 5;
-      };
-      # NixOS gives units a bare PATH (coreutils and friends); Beeper needs the
-      # session's tools to open links and files (xdg-open and the browser).
-      environment.PATH = lib.mkForce (
-        lib.concatStringsSep ":" [
-          "/run/wrappers/bin"
-          "/etc/profiles/per-user/${toString cfg.beeperBridge.desktop.user}/bin"
-          "/run/current-system/sw/bin"
-        ]
-      );
-      serviceConfig = {
-        # The same flag its desktop entry starts it with.
-        ExecStart = "${lib.getExe cfg.beeperBridge.desktop.package} --no-sandbox";
-        Restart = "always";
-        RestartSec = 5;
-      };
-    };
-
     environment.systemPackages = [
       rakazo-check
       wrapper
       rakazo-update
-    ]
-    ++ lib.optional cfg.beeperBridge.enable beeper-bridge;
+    ];
 
     # The app data folder belongs to the `rakazo` user, and `Z` sets that owner
     # on everything inside (like a chown) at boot and on every switch. 0700, so
@@ -1096,24 +955,16 @@ in
     };
 
     assertions = [
-      {
-        assertion = !cfg.beeperBridge.desktop.enable || cfg.beeperBridge.desktop.user != null;
-        message = ''
-          services.rakazo.beeperBridge.desktop.enable needs
-          services.rakazo.beeperBridge.desktop.user: the user whose graphical
-          session runs Beeper Desktop.
-        '';
-      }
       # The package and the pinned computer image must come from the same commit,
       # so the lock and the upstream pin are checked against each other.
       {
         assertion = !(cfg.upstream ? rev) || cfg.upstream.rev == imageLock.rev;
         message = ''
-          services.rakazo: the image lock is at commit ${imageLock.rev} but
-          services.rakazo.upstream is at ${cfg.upstream.rev or "(no rev)"}. The
+          services.rakazo-nix: the image lock is at commit ${imageLock.rev} but
+          services.rakazo-nix.upstream is at ${cfg.upstream.rev or "(no rev)"}. The
           bot computer image and the server must come from the same commit:
           run rakazo-update in this repo to move both together, or point
-          services.rakazo.upstream at the commit image-lock.json records.
+          services.rakazo-nix.upstream at the commit image-lock.json records.
         '';
       }
       # nixpkgs already rejects Podman's socket next to Docker, but its
@@ -1121,10 +972,10 @@ in
       {
         assertion = !podman.dockerCompat && !podman.dockerSocket.enable;
         message = ''
-          services.rakazo needs real Docker on /run/docker.sock, but
+          services.rakazo-nix needs real Docker on /run/docker.sock, but
           virtualisation.podman.dockerCompat or dockerSocket.enable is back on.
           Something set it with mkForce or a higher priority; remove that, or
-          disable services.rakazo.
+          disable services.rakazo-nix.
         '';
       }
       {
@@ -1134,33 +985,15 @@ in
           in
           m != null && lib.toInt (lib.head m) <= 24;
         message = ''
-          services.rakazo.computer.network.pool must be an IPv4 range of /24
+          services.rakazo-nix.computer.network.pool must be an IPv4 range of /24
           or larger, such as "172.30.0.0/16": Docker splits it into one /24
           per bot network.
         '';
       }
       {
         assertion = !(lib.hasPrefix builtins.storeDir cfg.secretsFile);
-        message = "services.rakazo.secretsFile is in the Nix store, which every user can read.";
+        message = "services.rakazo-nix.secretsFile is in the Nix store, which every user can read.";
       }
-    ]
-    ++ lib.concatMap
-      (bridge: [
-        {
-          assertion = !cfg.${bridge}.enable || cfg.${bridge}.keyFile != null;
-          message = ''
-            services.rakazo.${bridge}.enable needs services.rakazo.${bridge}.keyFile:
-            a root-only key file, for example an agenix secret made with
-            `openssl rand -hex 32`.
-          '';
-        }
-        {
-          assertion = cfg.${bridge}.keyFile == null || !(lib.hasPrefix builtins.storeDir cfg.${bridge}.keyFile);
-          message = "services.rakazo.${bridge}.keyFile is in the Nix store, which every user can read.";
-        }
-      ])
-      [
-        "beeperBridge"
-      ];
+    ];
   };
 }

@@ -2,5 +2,5 @@
 # in this directory is a fragment of it.
 { lib, ... }:
 {
-  imports = lib.attrValues (import ../../lib/entries.nix lib ./.);
+  imports = [ ../common.nix ] ++ lib.attrValues (import ../../lib/entries.nix lib ./.);
 }

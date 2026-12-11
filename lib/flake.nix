@@ -35,8 +35,8 @@ in
             moduleArgs
             ../modules/nixos.nix
           ];
-          services.rakazo.upstream = lib.mkDefault inputs.rakazo;
-          services.rakazo.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.server;
+          services.rakazo-nix.upstream = lib.mkDefault inputs.rakazo;
+          services.rakazo-nix.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.server;
         };
       desktop = {
         key = "rakazo-nix#desktop";

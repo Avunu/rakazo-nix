@@ -38,7 +38,7 @@ testers.runNixOSTest {
       text = "hf_secret";
       mode = "0400";
     };
-    services.meetings = {
+    services.rakazo-nix.meetings = {
       enable = true;
       user = "alice";
       whisperx = fakeWhisperx;
