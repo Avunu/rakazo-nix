@@ -4,7 +4,7 @@
 # speakers play, through PipeWire, saved straight to the inbox. Anything
 # dropped in <baseDir>/inbox (a recording, a phone memo, a Zoom file) is
 # transcribed by whisperx on this machine and written as Markdown to
-# <baseDir>/transcripts, which is the one place LifeOS and Rakazo read.
+# <baseDir>/transcripts, which is the one place Rakazo reads.
 # Nothing here sends audio or text off the machine; the first run downloads
 # the speech models from Hugging Face.
 {

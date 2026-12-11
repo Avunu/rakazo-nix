@@ -125,13 +125,7 @@ let
         enable = true;
         keyFile = "/run/agenix/beeper-bridge-key";
       };
-      lifeosBridge = {
-        enable = true;
-        user = "alice";
-        keyFile = "/run/agenix/lifeos-bridge-key";
-      };
     };
-    users.users.alice.isNormalUser = true;
   };
 
   # The lock and the upstream pin must agree: here upstream is moved while
@@ -342,9 +336,7 @@ let
     (expect "secretsFile is required" (!(builtins.tryEval (evaluates noSecretsFile)).success))
     (expect "the bridges read agenix keys and generate none" (
       !(bridgesWithKeys.systemd.services ? beeper-bridge-key)
-      && !(bridgesWithKeys.systemd.services ? lifeos-bridge-key)
       && lib.elem "bridge-key:/run/agenix/beeper-bridge-key" bridgesWithKeys.systemd.services.beeper-bridge.serviceConfig.LoadCredential
-      && lib.elem "bridge-key:/run/agenix/lifeos-bridge-key" bridgesWithKeys.systemd.services.lifeos-bridge.serviceConfig.LoadCredential
       && evaluates bridgesWithKeys != ""
       && lib.any (lib.hasInfix "beeperBridge.keyFile") (failedAssertions bridgeWithoutKey)
     ))

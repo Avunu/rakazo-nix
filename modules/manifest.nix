@@ -1,3 +1,7 @@
+# Derived from Rakazo's infra/compose/docker-compose.images.yml (Apache-2.0,
+# Copyright 2026 Rakazo contributors), translated to Nix and modified. See
+# THIRD_PARTY_NOTICES.md.
+#
 # The Compose-to-Nix translation: one attrset per service in upstream's
 # `docker-compose.images.yml`, recording what that file says — image key,
 # command, working directory, user, init, restart policy, environment,

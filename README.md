@@ -1,4 +1,4 @@
-# rakazo-nixos
+# rakazo-nix
 
 A NixOS module that runs [Rakazo](https://github.com/elie222/rakazo) on this machine.
 
@@ -30,20 +30,20 @@ the bot computers: the supervisor starts each one as a Docker container. Nothing
 
 Add this flake to `/etc/nixos/flake.nix`. **This repo owns the upstream pin** (the `rakazo` input in
 its own `flake.lock`, plus `image-lock.json`), so `/etc/nixos` must *not* have a `rakazo` input or a
-`rakazo-nixos.inputs.rakazo.follows` line. Leave `services.rakazo.upstream` and `services.rakazo.package` to the flake. The
+`rakazo-nix.inputs.rakazo.follows` line. Leave `services.rakazo.upstream` and `services.rakazo.package` to the flake. The
 module refuses to build if the upstream commit differs from `image-lock.json`.
 
 ```nix
 inputs = {
-  rakazo-nixos.url = "github:<owner>/rakazo-nixos";
-  rakazo-nixos.inputs.nixpkgs.follows = "nixpkgs";
+  rakazo-nix.url = "github:Avunu/rakazo-nix";
+  rakazo-nix.inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
 
 Then import the module and turn it on in `local.nix`:
 
 ```nix
-imports = [ inputs.rakazo-nixos.nixosModules.rakazo ];
+imports = [ inputs.rakazo-nix.nixosModules.rakazo ];
 
 services.rakazo = {
   enable = true;
@@ -252,7 +252,6 @@ All under `services.rakazo`:
 | `hostTcpMitigation` | `true` | Drop inbound IPv4 TCP packets carrying IP options and turn multipath TCP off (CVE-2026-98432 host mitigation, same as upstream #3025). Remove once the host kernel has the fix. |
 | `beeperBridge.enable` | `false` | The read-only Beeper bridge. See [Read-only Beeper bridge](#read-only-beeper-bridge). |
 | `beeperBridge.desktop.enable` | `false` | Run Beeper Desktop as a user service so the bridge always has it. Needs `desktop.user`. |
-| `lifeosBridge.enable` | `false` | The read-only LifeOS bridge. See [Read-only LifeOS bridge](#read-only-lifeos-bridge). |
 | `localModels` | `null` | An OpenAI-compatible server you run (Ollama, llama.cpp...): `models`, `url`, `contextWindow`, `maxTokens`, `visionModels`. The services run on this machine, so `127.0.0.1` works if the server runs here. Otherwise use an address that reaches it from here. |
 | `signups.enable` | `true` | Whether new users may sign up. |
 | `signups.allowlist` | `[ ]` | Emails or `@domain`s allowed to sign up. A non-empty list requires email verification, which needs SMTP, so leave it empty here. |
@@ -371,57 +370,17 @@ Without sudo it only checks that Beeper Desktop and the bridge answer.
 is closed. To cut bots off, `sudo systemctl stop beeper-bridge`, or revoke the "Rakazo read-only
 bridge" connection in Beeper's settings.
 
-## Read-only LifeOS bridge
-
-Lets bots read your LifeOS context, so your bots work from your actual mission,
-goals and projects. It offers four read tools: `list_documents`, `read_document`, `search_memory`
-and `get_memory`. Nothing can be written.
-
-- Bots read only the documents named in `lifeosBridge.documents` (paths under `LIFEOS/USER`).
-  The default is your whole context: TELOS, identity, projects, contacts, finances and health.
-  Credentials, `SECURITY/` and `CONFIG/` are never on it. Asking for anything else is refused.
-- Text inside `<private>…</private>` is never returned, the same rule Cortex follows.
-- Memory goes through LifeOS's own Cortex CLI, and only its read commands. Arguments can't
-  become Cortex options.
-- It runs as your user with your home read-only, plus the Beeper bridge's sandbox.
-
-Everything it returns is sent to Rakazo's model provider. Trim `documents` to share less.
-
-Setup:
-
-1. Make a key for it as an agenix secret `lifeos-bridge-key.age` (add it to `secrets.nix`, then
-   step 3 of [Secrets](#setting-up-agenix-in-etcnixos)). Turn it on in `/etc/nixos/local.nix` and
-   rebuild:
-   ```nix
-   age.secrets.lifeos-bridge-key.file = ./secrets/lifeos-bridge-key.age;
-   services.rakazo.lifeosBridge = {
-     enable = true;
-     user = "your-user";
-     keyFile = config.age.secrets.lifeos-bridge-key.path;
-   };
-   ```
-2. Give it an HTTPS address on your tailnet:
-   ```sh
-   sudo tailscale serve --bg --https=8444 23381
-   ```
-3. In Rakazo, go to **Integrations** and add an MCP server with URL
-   `https://<machine>.<tailnet>.ts.net:8444/mcp`. For the token, paste the key from
-   `sudo cat /run/agenix/lifeos-bridge-key`.
-
-`curl -H "authorization: Bearer <key>" http://127.0.0.1:23381/health` reports missing documents
-and how many memory records Cortex holds.
-
 ## Meeting transcripts
 
-A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts that LifeOS
-and the bots can read. It installs `meeting-record`, which records a call with no bot joining it
+A separate module, `nixosModules.meetings`, turns recordings into Markdown transcripts the bots
+can read. It installs `meeting-record`, which records a call with no bot joining it
 (your mic plus whatever the speakers play, through PipeWire). It also runs a background service
 that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everything runs on this
 machine. The first run downloads the speech models (about 1 GB for `small`) from Hugging Face.
 
 ```nix
 # /etc/nixos/local.nix
-imports = [ inputs.rakazo-nixos.nixosModules.meetings ];
+imports = [ inputs.rakazo-nix.nixosModules.meetings ];
 services.meetings = {
   enable = true;
   user = "your-user";
@@ -621,7 +580,7 @@ The module creates these units. `rakazo.target` wants the four Rakazo services.
 | `rakazo-computer-firewall` | before Docker, if `computer.network.isolate` | Loads the nftables table that keeps bot computers off this host and private networks. |
 | `rakazo-tcp-mitigation` | early boot, if `hostTcpMitigation` | Loads the nftables rule that drops inbound IPv4 TCP packets with IP options. |
 | `rakazo-backup` | daily timer | Writes a backup of the database and app data. |
-| `beeper-bridge`, `lifeos-bridge` | boot, if enabled | The read-only bridges, on loopback. |
+| `beeper-bridge` | boot, if enabled | The read-only bridge, on loopback. |
 | `beeper-desktop` | graphical session, if enabled | Beeper Desktop, for the Beeper bridge. |
 
 Two helpers run inside units and are not units themselves: `rakazo-env` passes each service only
@@ -669,10 +628,17 @@ The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL` and `RAKAZO_L
   reach the internet and DNS but not the host or the LAN.
 - `native-stack` boots the native services in a VM with a stand-in bot computer image, and runs
   `rakazo-check` against the live systemd units.
-- The Beeper and LifeOS bridges have unit tests and VM tests.
+- The Beeper bridge has unit tests and VM tests.
 - For meetings, it runs `meeting-transcribe` against a fake whisperx, boots a VM where a file dropped
   in the inbox comes out as a transcript under the service's sandbox, and builds `meeting-record`.
 
 The checks use stand-in images and never download the real bot computer image. Building the host's
 toplevel does download it, which proves the fetch. For the real stack, run `rakazo-check` on the
 machine.
+
+## License
+
+[MIT](./LICENSE) covers this repository's packaging. `modules/manifest.nix` is derived from
+upstream Rakazo (see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)), and the software this
+repository builds or fetches keeps its own licence. This project is not affiliated with or
+endorsed by the Rakazo project.

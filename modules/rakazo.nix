@@ -192,7 +192,6 @@ let
 
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
   beeper-bridge = pkgs.callPackage ../pkgs/beeper-bridge { };
-  lifeos-bridge = pkgs.callPackage ../pkgs/lifeos-bridge { };
 
   # Loads the pinned bot-computer image under the name the supervisor asks for, so bot
   # computers start without the supervisor pulling from the registry. It runs again
@@ -672,88 +671,6 @@ in
       };
     };
 
-    lifeosBridge = {
-      enable = lib.mkEnableOption ''
-        the read-only LifeOS bridge: an MCP server on 127.0.0.1 that lets bots
-        read the LifeOS documents listed in `documents` and search Cortex
-        memory, with no way to change anything. Everything it returns reaches
-        Rakazo's model provider. Give Rakazo an HTTPS address for it with
-        `tailscale serve`
-      '';
-      user = mkOption {
-        type = types.str;
-        example = "alice";
-        description = "The user whose LifeOS it reads. It runs as this user, with their home read-only.";
-      };
-      root = mkOption {
-        type = absolutePath;
-        default = "${config.users.users.${cfg.lifeosBridge.user}.home}/.claude";
-        defaultText = lib.literalExpression ''"''${config.users.users.<user>.home}/.claude"'';
-        description = "The LifeOS install.";
-      };
-      documents = mkOption {
-        type = types.listOf types.str;
-        default = [
-          "TELOS/TELOS.md"
-          "TELOS/PRINCIPAL_TELOS.md"
-          "TELOS/MISSION.md"
-          "TELOS/GOALS.md"
-          "TELOS/PROBLEMS.md"
-          "TELOS/STRATEGIES.md"
-          "TELOS/CHALLENGES.md"
-          "TELOS/NARRATIVES.md"
-          "TELOS/BELIEFS.md"
-          "TELOS/WISDOM.md"
-          "TELOS/BOOKS.md"
-        ]
-        ++ map (d: "TELOS/CURRENT_STATE/${d}.md") [ "SNAPSHOT" "CREATIVE" "FREEDOM" "HEALTH" "INFRASTRUCTURE" "MONEY" "RELATIONSHIPS" "RHYTHMS" ]
-        ++ map (d: "TELOS/IDEAL_STATE/${d}.md") [ "CREATIVE" "FREEDOM" "HEALTH" "INFRASTRUCTURE" "MONEY" "RELATIONSHIPS" "RHYTHMS" ]
-        ++ [
-          "PRINCIPAL/PRINCIPAL_IDENTITY.md"
-          "PRINCIPAL/RESUME.md"
-          "PRINCIPAL/WRITINGSTYLE.md"
-          "ABOUTME.md"
-          "BASICINFO.md"
-          "CONTACTS.md"
-          "PROJECTS.md"
-          "OUR_STORY.md"
-          "OPINIONS.md"
-          "TECHSTACKPREFERENCES.md"
-        ]
-        ++ map (d: "FINANCES/${d}.md") [ "FINANCES" "ACCOUNTS" "EXPENSES" "GOALS" "INCOME" "INVESTMENTS" "PLAN" "TAXES" ]
-        ++ map (d: "HEALTH/${d}.md") [ "HEALTH" "CONDITIONS" "FITNESS" "MEDICATIONS" "METRICS" "NUTRITION" "PROVIDERS" ];
-        description = ''
-          Documents bots may read, relative to `LIFEOS/USER`; each is also its
-          name in the bridge. Nothing else under the install can be read.
-          Text inside `<private>…</private>` is never returned.
-        '';
-      };
-      port = mkOption {
-        type = types.port;
-        default = 23381;
-        description = "Port on 127.0.0.1 the bridge listens on.";
-      };
-      keyFile = mkOption {
-        type = types.nullOr absolutePath;
-        default = null;
-        example = lib.literalExpression "config.age.secrets.lifeos-bridge-key.path";
-        description = ''
-          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
-          a root-only file, decrypted by agenix (make one with
-          `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
-          integration as the token. Required with `enable`.
-        '';
-      };
-      cortexCommand = mkOption {
-        type = types.listOf types.str;
-        default = [
-          (lib.getExe pkgs.bun)
-          "${cfg.lifeosBridge.root}/LIFEOS/TOOLS/Cortex.ts"
-        ];
-        defaultText = lib.literalExpression ''[ (lib.getExe pkgs.bun) "''${root}/LIFEOS/TOOLS/Cortex.ts" ]'';
-        description = "How to run LifeOS's Cortex CLI. The bridge only runs its read-only commands.";
-      };
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -1109,57 +1026,6 @@ in
         };
       };
 
-      # Runs as the LifeOS user, since that's who can read the install, but
-      # with their home read-only and the same sandbox as the Beeper bridge.
-      lifeos-bridge = lib.mkIf cfg.lifeosBridge.enable {
-        description = "Read-only LifeOS bridge for Rakazo bots";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
-        unitConfig.StartLimitIntervalSec = 0;
-        environment = {
-          BRIDGE_HOST = "127.0.0.1";
-          BRIDGE_PORT = toString cfg.lifeosBridge.port;
-          LIFEOS_DOCUMENTS = builtins.toJSON (
-            lib.genAttrs cfg.lifeosBridge.documents (d: "${cfg.lifeosBridge.root}/LIFEOS/USER/${d}")
-          );
-          LIFEOS_CORTEX_COMMAND = builtins.toJSON cfg.lifeosBridge.cortexCommand;
-          # Bun would otherwise try to cache transpiled Cortex in the
-          # read-only home.
-          BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0";
-        };
-        serviceConfig = {
-          ExecStart = lib.getExe lifeos-bridge;
-          LoadCredential = [ "bridge-key:${cfg.lifeosBridge.keyFile}" ];
-          Restart = "on-failure";
-          RestartSec = 30;
-          User = cfg.lifeosBridge.user;
-          IPAddressAllow = "localhost";
-          IPAddressDeny = "any";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          CapabilityBoundingSet = "";
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = "read-only";
-          PrivateTmp = true;
-          PrivateDevices = true;
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectKernelLogs = true;
-          ProtectControlGroups = true;
-          ProtectClock = true;
-          ProtectHostname = true;
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          LockPersonality = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [ "@system-service" ];
-        };
-      };
-
       rakazo-backup = lib.mkIf cfg.backup.enable {
         description = "Back up Rakazo's database and app data";
         after = [ "rakazo.target" ];
@@ -1295,7 +1161,6 @@ in
       ])
       [
         "beeperBridge"
-        "lifeosBridge"
       ];
   };
 }
