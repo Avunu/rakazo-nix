@@ -8,7 +8,7 @@ updated: 2026-12-11
 
 rakazo-nix is released with [release-please](https://github.com/googleapis/release-please). Its version is its own, not Rakazo's: `image-lock.json` records which Rakazo release a version packages.
 
-Every push to `main` updates one release pull request. Merging it tags `vX.Y.Z`, writes `CHANGELOG.md` and `version.txt`, and fast-forwards the `release` branch to the tag. `fix:` is a patch and `feat:` a minor. A major is only a `Release-As: <N>.0.0` footer. The first release is `1.0.0`.
+Every push to `main` updates one release pull request. Merging it tags `vX.Y.Z`, writes `CHANGELOG.md` and `version.txt`, and fast-forwards the `release` branch to the tag. `fix:` is a patch and `feat:` a minor. A major is only a `Release-As: <N>.0.0` footer. The first release is `1.0.0`, but the manifest starts at `0.0.0`, so release-please would propose `0.1.0`. Put a `Release-As: 1.0.0` footer in the merge commit message of the first pull request into `main` (the last paragraph of the message, after a blank line); do not set `release-as` in the config, which would stick after the release. That merge's title must be `feat:` or `fix:`: a `refactor:` title produces no release pull request.
 
 A host follows `github:Avunu/rakazo-nix/release`, and its own `flake.lock` pins what it runs.
 

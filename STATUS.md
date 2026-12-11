@@ -81,3 +81,20 @@ computers.
 - Whether personal CLI model providers should stay available on native installs (item 4).
 - Whether to pin the Whisper model revision now.
 - When to make the repository public.
+- Incus home mounts map every computer's uid 1000 onto the host's `rakazo` user, which runs the
+  API, so `security.idmap.isolated` does not cover the bot's main uid. A dedicated uid for the
+  homes (group or ACL access for the API), or idmapped mounts, would change that design.
+- No disk quota on the homes directory or the `dir` pool: a bot can fill the filesystem that holds
+  PostgreSQL. Options: an assertion, a size-limited mount, or XFS project quotas.
+- A network-level ACL on the bridge would keep a client holding the provider certificate from
+  creating an instance with its own NIC and no ACL. It contradicts the incus-computers scenario,
+  which unsets the ACL on the profile to prove the ACL is what blocks traffic.
+- Dependabot can move `python-devops-nix` in `flake.lock` and in the pinned action SHAs separately.
+  The siblings ignore both and move them together with a `bump-base` tool and a pins check.
+- Whether pull requests from forks run the VM checks on a hosted runner (no KVM, 14 GB), and a
+  `timeout-minutes` for the `flake` and `lint` jobs.
+- The `CVE-2026-98432` identifier comes from the earlier module; confirm it before publishing.
+- The history carries `Claude-Session` trailers and one commit that names the old workspace
+  directory; squash the branch when merging if either should not be public.
+- Register the project in site-docs `projects.json` (sorted by `path`) before the first
+  pull request that touches `docs/`.

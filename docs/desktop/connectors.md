@@ -1,4 +1,11 @@
-# Connectors: letting a server reach your machine
+---
+title: Connectors
+description: Let a Rakazo server reach MCP servers on your own machine.
+nav_title: Connectors
+order: 11
+tags: [desktop, connectors]
+updated: 2026-12-11
+---
 
 A connector is an MCP server on your own machine that bots call. Beeper is the only one so
 far. It listens on 127.0.0.1 and wants a key on every request. `tailscale serve` gives it

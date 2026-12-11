@@ -1,4 +1,11 @@
-# Developing Rakazo in a workspace
+---
+title: Developing Rakazo in a workspace
+description: Keep an upstream checkout and its Nix files in one workspace.
+nav_title: Workspace
+order: 21
+tags: [development, workspace]
+updated: 2026-12-11
+---
 
 The workspace is a small git repository that holds the Nix files. The upstream checkout sits
 inside it, ignored, so upstream's tree gets no files from us: no `.envrc`, no `.env`, no data

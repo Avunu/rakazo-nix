@@ -1,4 +1,11 @@
-# Bot computers on Incus
+---
+title: Bot computers on Incus
+description: Run each bot computer as an unprivileged Incus container.
+nav_title: Computers
+order: 15
+tags: [production, incus]
+updated: 2026-12-11
+---
 
 `services.rakazo-nix.computers.provider = "incus"` runs each bot's computer as an unprivileged
 [Incus](https://linuxcontainers.org/incus/) container on the same host, started from the

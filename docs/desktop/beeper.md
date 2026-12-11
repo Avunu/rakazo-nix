@@ -1,3 +1,12 @@
+---
+title: Beeper connector
+description: Read-only access to your Beeper chats for bots, through a bridge on your machine.
+nav_title: Beeper
+order: 12
+tags: [desktop, beeper]
+updated: 2026-12-11
+---
+
 
 Lets bots find and read your Beeper chats (WhatsApp, Signal, Telegram, SMS and the rest) without
 any way to send, edit, react, archive or delete. It has two locks:

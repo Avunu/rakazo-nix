@@ -1,4 +1,11 @@
-# Meeting transcripts
+---
+title: Meeting transcripts
+description: Record meetings on your machine and turn them into Markdown transcripts.
+nav_title: Meetings
+order: 13
+tags: [desktop, meetings]
+updated: 2026-12-11
+---
 
 The desktop module, `nixosModules.desktop`, also turns recordings into Markdown transcripts the bots
 can read (`meetings.enable`). It installs `meeting-record`, which records a call with no bot joining it

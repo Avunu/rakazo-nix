@@ -1,4 +1,11 @@
-# Running the server in production
+---
+title: Running the server
+description: Run Rakazo as native systemd services on NixOS: units, users, secrets, migrations and upgrades.
+nav_title: Server
+order: 14
+tags: [production, server]
+updated: 2026-12-11
+---
 
 `nixosModules.server` runs Rakazo as native systemd services. This page covers what
 is specific to a production host: how it is hardened, how upgrades and rollbacks work,
@@ -13,7 +20,7 @@ and how to make the first account.
 | `rakazo-migrate` | `rakazo-migrate` | The only user that may log in as the database owner. |
 
 PostgreSQL is 18. NixOS keeps one data directory per major version, so a host that moves
-from an older version starts with an empty cluster: dump and restore first. Set
+from an older version starts with an empty cluster: dump and restore first ([steps](../reference/operations.md#from-postgresql-16-an-older-rakazo-nix-or-the-module-before-18)). Set
 `services.postgresql.package` yourself to keep another version.
 
 The owner role `rakazo` has no password. It logs in over the local socket, and only as the
@@ -78,7 +85,7 @@ so they are stopped first and stay down if it fails. The migration unit:
 5. on success, keeps the newest `migrate.snapshotRetention` snapshots (3).
 
 `migrate.snapshot`, `migrate.rollbackOnFailure` and `migrate.enable` turn the steps off;
-with `migrate.enable = false` run `systemctl start rakazo-migrate` yourself.
+with `migrate.enable = false` the API and worker no longer wait for the migration (they still wait for the secrets check): run `systemctl start rakazo-migrate` yourself, which is the same flow.
 
 The snapshot holds the database only. App data is append-mostly and is not rolled back.
 Upstream's migrations are one-way, so an older build cannot run against a newer schema

@@ -1,4 +1,11 @@
-# Apps and connectors on your own machine
+---
+title: Apps and connectors on your machine
+description: Install the Rakazo desktop apps and connect your own machine to a server.
+nav_title: Desktop
+order: 10
+tags: [desktop, connectors]
+updated: 2026-12-11
+---
 
 `nixosModules.desktop` is for the machine you sit at. It works with or without the server
 module on the same host, and starts no server.

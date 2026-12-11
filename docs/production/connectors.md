@@ -1,4 +1,11 @@
-# Connectors from a private network
+---
+title: Connectors from a private network
+description: Let the server reach connectors on a user machine through Tailscale.
+nav_title: Server connectors
+order: 16
+tags: [production, connectors]
+updated: 2026-12-11
+---
 
 A connector is an MCP server that runs on a user's own machine, such as the Beeper bridge. The
 production server has to reach it over the user's tailnet (or a LAN), and upstream refuses

@@ -28,7 +28,7 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `nix run .#options-doc` | Rewrites the [options reference](options.md), in a checkout. |
 | `nix run .#rakazo-nix-tools -- policy ...` | The repository's commit and pull request rules. |
 
-`nix build .#server` builds Rakazo's server alone. Every other file in `pkgs/` is a package of the same name.
+`nix build .#server` builds Rakazo's server alone. Every other file in `pkgs/` is a package of the same name. `committed` (the commit-message linter) and `compose-drift` (the drift check, run by its two checks) are packages too. The `overlays` output is empty.
 
 ## Checks
 
@@ -42,6 +42,12 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `computer-isolation` | In VMs, bot networks reach the internet and DNS, not the host or its LAN. |
 | `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `upstream-update` | The tools, against fakes. |
 | `nix-lint`, `shared-config`, `ci-pins`, `dependabot`, `check-names`, `workflows` | The repository's own files. |
+| `desktop-app`, `desktop-eval`, `desktop-pins`, `desktop-pins-hook`, `desktop-tailscale` | The desktop module and apps: evaluation, the pinned binaries and their update hook, and the Tailscale exposure of connectors. |
+| `devenv-root`, `devenv-shell`, `devenv-versions` | The development environment and the workspace template. |
+| `meetings-eval`, `meetings-service`, `meeting-record`, `meeting-notify`, `meeting-transcribe`, `beeper-bridge-service` | The meeting tools and the Beeper bridge, against fakes and in a VM. |
+| `patches-apply`, `patches-eval`, `patches-vitest`, `patches-mcp-vm`, `patches-incus-vm` | The carried patches apply to the pinned source, and their behaviour. |
+| `incus-eval`, `incus-computers`, `incus-nspawn` | The Incus provider: evaluation, and computers in VMs. |
+| `server-upgrade` | A VM migrates, rolls a failed migration back, and starts again. |
 | `options-doc` | The options reference can be generated. |
 
 The VM tests use a stand-in bot computer image and never download the real one. Building a host that enables the module does download it.
