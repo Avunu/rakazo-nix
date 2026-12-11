@@ -133,7 +133,7 @@ assert !(default.systemd.services ? incus-nesting-mounts);
 assert nspawn.systemd.services ? incus-nesting-mounts;
 # Other providers see none of this.
 assert !(docker.systemd.services ? rakazo-incus-setup);
-assert !(docker.virtualisation.incus.enable);
+assert !docker.virtualisation.incus.enable;
 # Refusals.
 assert lib.any (a: lib.hasInfix "computer.memory" a.message) (failed unlimited);
 assert lib.any (a: lib.hasInfix "must name a registry" a.message) (failed badImage);

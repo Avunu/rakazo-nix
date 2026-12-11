@@ -40,7 +40,7 @@ let
   outputs = (import ../templates/workspace/flake.nix).outputs inputs;
   shell = outputs.devShells.${system}.default;
 
-  packageManager = (lib.importJSON (upstream + "/package.json")).packageManager;
+  inherit (lib.importJSON (upstream + "/package.json")) packageManager;
 in
 assert lib.assertMsg (
   advertised.description == (import ../templates/workspace/flake.nix).description

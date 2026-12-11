@@ -36,7 +36,7 @@ let
     testers.runNixOSTest {
       name = "rakazo-incus-nspawn-${name}";
       nodes.host =
-        { config, ... }:
+        { ... }:
         {
           imports = [ helpers.node.world ];
           virtualisation = {
