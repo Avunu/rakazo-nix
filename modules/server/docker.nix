@@ -4,6 +4,7 @@
   config,
   lib,
   pkgs,
+  rakazoNix,
   ...
 }:
 let
@@ -26,6 +27,8 @@ let
   app = cfg.package;
   docker = config.virtualisation.docker.package;
   podman = config.virtualisation.podman;
+
+  inherit (rakazoNix.inputs.python-devops-nix.lib.nixos) hardening;
 
   composeOnly = [ "RAKAZO_LOOPBACK_HOST" ];
   literals = lib.filterAttrs (
@@ -245,6 +248,11 @@ in
           RestartSec = 5;
           TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
         }
+        // hardening {
+          readWritePaths = [ dataDir ];
+          profiles = [ "jit" ];
+          addressFamilies = hardening.defaultAddressFamilies ++ [ "AF_NETLINK" ];
+        }
         // secretsFor "supervisor" (fileNamesOf "supervisor") "${nodejs}/bin/node ${tsx} src/index.ts";
       };
 
@@ -257,11 +265,14 @@ in
           "docker-prune.service"
         ];
         before = [ "rakazo-supervisor.service" ];
+        # The unit cannot see /root (ProtectHome), where docker looks for its config.
+        environment.DOCKER_CONFIG = "/var/empty";
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = "${rakazo-computer-image}/bin/rakazo-computer-image";
-        };
+        }
+        // hardening { };
       };
 
       rakazo-computer-firewall = lib.mkIf cfg.computer.network.isolate {
@@ -278,6 +289,13 @@ in
           ExecStart = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
           ExecReload = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
           ExecStop = "${pkgs.nftables}/bin/nft delete table inet rakazo-computers";
+        }
+        // hardening {
+          capabilities = [ "CAP_NET_ADMIN" ];
+          addressFamilies = [
+            "AF_UNIX"
+            "AF_NETLINK"
+          ];
         };
       };
     };

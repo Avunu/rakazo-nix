@@ -129,6 +129,11 @@ stdenv.mkDerivation {
       await build(serverBuildOptions("apps/web/server/standalone-server.ts", "apps/web/dist-server/index.js"));
     '
 
+    # The module runs these by name: the account tools and the worker's health check.
+    for js in apps/worker/dist/health-check.js apps/api/dist/cli/{migrate-database,first-account-link,bootstrap-owner,admin}.js; do
+      test -f "$js" || { echo "the build did not produce $js" >&2; exit 1; }
+    done
+
     # The production tree starts from nothing. A prod install only unlinks the dev packages:
     # their folders stay in node_modules/.pnpm, which is most of the dev tree (Biome, Turbo,
     # TypeScript, Vitest). Prisma's client is generated into packages/db/src, not here.

@@ -9,7 +9,6 @@ let
   # The units that read the secrets file, before any of them starts.
   readers = [
     "rakazo-secrets-valid"
-    "rakazo-db-password"
     "rakazo-migrate"
     "rakazo-api"
     "rakazo-worker"
