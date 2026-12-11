@@ -37,7 +37,11 @@
 }:
 let
   computerImage = "ghcr.io/elie222/rakazo/computer:${appTag}";
-  words = text: builtins.sort builtins.lessThan (builtins.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" text));
+  words =
+    text:
+    builtins.sort builtins.lessThan (
+      builtins.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" text)
+    );
 
   # Upstream's `x-app-environment` anchor, which api and worker both merge
   # in: the literals, and the variables passed through only when set.
@@ -156,7 +160,9 @@ let
   '';
 
   # Node's own health probe, as upstream writes it for the supervisor and api.
-  fetchHealth = port: "node -e \"fetch('http://127.0.0.1:${toString port}/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))\"";
+  fetchHealth =
+    port:
+    "node -e \"fetch('http://127.0.0.1:${toString port}/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))\"";
 in
 {
   postgres = {
@@ -306,19 +312,22 @@ in
       INGRESS_UPSTREAM_URL = "http://api:3101";
       RAKAZO_UPDATER_URL = "http://updater:7092";
     };
-    passthrough = builtins.sort builtins.lessThan (appPassthrough ++ words ''
-      API_KEY_REQUESTS_PER_MINUTE API_PORT APPLE_CLIENT_ID APPLE_KEY_ID APPLE_PRIVATE_KEY
-      APPLE_PRIVATE_KEY_FILE APPLE_TEAM_ID BETTER_AUTH_SECRET CLIENT_IP_HEADER
-      COMPUTER_SETTINGS_ENABLED CREDIT_CODES CRISP_WEBSITE_ID DEPLOYMENT_VOICE DUB_API_KEY
-      GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET INBOUND_EMAIL_SECRET INTEGRATIONS_CATALOG_URL
-      MAX_API_KEYS_PER_ACCOUNT OIDC_AUTHORIZATION_PARAMS PLUGIN_SHARE_CARDS_URL RAKAZO_UPDATER_TOKEN OIDC_CLIENT_ID OIDC_CLIENT_SECRET
-      OIDC_EMAIL_VERIFIED_CLAIM OIDC_ISSUER PASSKEY_ANDROID_CERT_SHA256 PASSKEY_APPLE_APP_IDS
-      PRIVACY_POLICY_URL RAKAZO_ADMIN_EMAILS RAKAZO_DESKTOP_PHONE_PAIRING RAKAZO_DESKTOP_STACK_TOKEN
-      RAKAZO_EXTRA_AUTH_ORIGINS RAKAZO_FIRST_ACCOUNT_SETUP RAKAZO_GIT_SHA RAKAZO_MIN_CLIENT_BUILD
-      RAKAZO_NAV_LINKS SCIM_BEARER_TOKEN SENTRY_BROWSER_DSN SIGNUPS_ENABLED SIGNUP_ALLOWLIST
-      SLACK_RAKAZO_BOT_ID SPACE_TEARDOWN_TIMEOUT_MS STRIPE_PRICE_ID STRIPE_SECRET_KEY
-      STRIPE_WEBHOOK_SECRET TEAM_CHAT_BOT_ID TRUSTED_PROXIES VOICE_SUMMARY_MIN_CHARS
-    '');
+    passthrough = builtins.sort builtins.lessThan (
+      appPassthrough
+      ++ words ''
+        API_KEY_REQUESTS_PER_MINUTE API_PORT APPLE_CLIENT_ID APPLE_KEY_ID APPLE_PRIVATE_KEY
+        APPLE_PRIVATE_KEY_FILE APPLE_TEAM_ID BETTER_AUTH_SECRET CLIENT_IP_HEADER
+        COMPUTER_SETTINGS_ENABLED CREDIT_CODES CRISP_WEBSITE_ID DEPLOYMENT_VOICE DUB_API_KEY
+        GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET INBOUND_EMAIL_SECRET INTEGRATIONS_CATALOG_URL
+        MAX_API_KEYS_PER_ACCOUNT OIDC_AUTHORIZATION_PARAMS PLUGIN_SHARE_CARDS_URL RAKAZO_UPDATER_TOKEN OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+        OIDC_EMAIL_VERIFIED_CLAIM OIDC_ISSUER PASSKEY_ANDROID_CERT_SHA256 PASSKEY_APPLE_APP_IDS
+        PRIVACY_POLICY_URL RAKAZO_ADMIN_EMAILS RAKAZO_DESKTOP_PHONE_PAIRING RAKAZO_DESKTOP_STACK_TOKEN
+        RAKAZO_EXTRA_AUTH_ORIGINS RAKAZO_FIRST_ACCOUNT_SETUP RAKAZO_GIT_SHA RAKAZO_MIN_CLIENT_BUILD
+        RAKAZO_NAV_LINKS SCIM_BEARER_TOKEN SENTRY_BROWSER_DSN SIGNUPS_ENABLED SIGNUP_ALLOWLIST
+        SLACK_RAKAZO_BOT_ID SPACE_TEARDOWN_TIMEOUT_MS STRIPE_PRICE_ID STRIPE_SECRET_KEY
+        STRIPE_WEBHOOK_SECRET TEAM_CHAT_BOT_ID TRUSTED_PROXIES VOICE_SUMMARY_MIN_CHARS
+      ''
+    );
     volumes = [
       "rakazo_appdata:/data"
       "rakazo_ingress:/run/ingress"
@@ -366,9 +375,12 @@ in
     environment = appEnvironment // {
       WEB_ORIGIN = "http://127.0.0.1:${toString webPort}";
     };
-    passthrough = builtins.sort builtins.lessThan (appPassthrough ++ words ''
-      GRAPHILE_WORKER_CONCURRENCY RUN_DRAIN_ENABLED
-    '');
+    passthrough = builtins.sort builtins.lessThan (
+      appPassthrough
+      ++ words ''
+        GRAPHILE_WORKER_CONCURRENCY RUN_DRAIN_ENABLED
+      ''
+    );
     volumes = [ "rakazo_appdata:/data" ];
     networks = [
       "app"
@@ -485,7 +497,10 @@ in
       reason = "Tailscale ingress that publishes the API; the native module does not run it (see README: tailscale serve)";
       image = "tailscale/tailscale:v1.94.2@sha256:95e528798bebe75f39b10e74e7051cf51188ee615934f232ba7ad06a3390ffa1";
       cmd = null;
-      volumes = [ "rakazo_tailscale-ingress-state:/var/lib/tailscale" "rakazo_ingress:/var/run/tailscale" ];
+      volumes = [
+        "rakazo_tailscale-ingress-state:/var/lib/tailscale"
+        "rakazo_ingress:/var/run/tailscale"
+      ];
       networkMode = null;
       restart = "unless-stopped";
     };
@@ -493,7 +508,10 @@ in
       reason = "Upstream's self-updater, which rewrites the Compose stack; native updates come from rakazo-update";
       image = "ghcr.io/elie222/rakazo/updater:latest";
       cmd = null;
-      volumes = [ "/var/run/docker.sock:/var/run/docker.sock" "/srv/rakazo:/srv/rakazo" ];
+      volumes = [
+        "/var/run/docker.sock:/var/run/docker.sock"
+        "/srv/rakazo:/srv/rakazo"
+      ];
       networkMode = null;
       restart = "unless-stopped";
     };

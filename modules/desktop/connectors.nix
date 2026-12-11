@@ -22,110 +22,110 @@ let
 in
 {
   options.services.rakazo-nix.connectors.beeper = {
-      enable = lib.mkEnableOption ''
-        the read-only Beeper bridge: an MCP server on 127.0.0.1 that lets
-        bots find and read Beeper chats, with no way to send, edit or delete.
-        Get its Beeper token with `sudo beeper-bridge-login`, then give
-        Rakazo an HTTPS address for it with `tailscale serve`
-      '';
-      port = mkOption {
-        type = types.port;
-        default = 23380;
-        description = "Port on 127.0.0.1 the bridge listens on.";
-      };
-      beeperUrl = mkOption {
-        type = types.str;
-        default = "http://127.0.0.1:23373";
-        description = "Beeper Desktop API on this machine. Beeper Desktop must be running.";
-      };
-      tokenFile = mkOption {
-        type = absolutePath;
-        default = "/var/lib/rakazo/beeper-token";
-        description = ''
-          Beeper token with only the `read` scope, written by
-          `sudo beeper-bridge-login <this path>`. The bridge refuses to start
-          with any other scope, and waits (doesn't start) until the file exists.
-        '';
-      };
-      keyFile = mkOption {
-        type = types.nullOr absolutePath;
-        default = null;
-        example = lib.literalExpression "config.age.secrets.beeper-bridge-key.path";
-        description = ''
-          Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
-          a root-only file, decrypted by agenix (make one with
-          `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
-          integration as the token. Required with `enable`.
-        '';
-      };
-      desktop = {
-        enable = lib.mkEnableOption ''
-          running Beeper Desktop as a user service in `user`'s graphical
-          session, restarted if it stops, so the bridge always has something
-          to read from. Started by hand from a launcher, Beeper dies with the
-          desktop shell when a rebuild restarts it, and nothing brings it back.
-          To quit it for real, `systemctl --user stop beeper-desktop`
-        '';
-        user = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-          example = "alice";
-          description = "The user whose graphical session runs Beeper Desktop. Required with `desktop.enable`.";
-        };
-        package = lib.mkPackageOption pkgs "beeper" { };
-      };
+    enable = lib.mkEnableOption ''
+      the read-only Beeper bridge: an MCP server on 127.0.0.1 that lets
+      bots find and read Beeper chats, with no way to send, edit or delete.
+      Get its Beeper token with `sudo beeper-bridge-login`, then give
+      Rakazo an HTTPS address for it with `tailscale serve`
+    '';
+    port = mkOption {
+      type = types.port;
+      default = 23380;
+      description = "Port on 127.0.0.1 the bridge listens on.";
     };
+    beeperUrl = mkOption {
+      type = types.str;
+      default = "http://127.0.0.1:23373";
+      description = "Beeper Desktop API on this machine. Beeper Desktop must be running.";
+    };
+    tokenFile = mkOption {
+      type = absolutePath;
+      default = "/var/lib/rakazo/beeper-token";
+      description = ''
+        Beeper token with only the `read` scope, written by
+        `sudo beeper-bridge-login <this path>`. The bridge refuses to start
+        with any other scope, and waits (doesn't start) until the file exists.
+      '';
+    };
+    keyFile = mkOption {
+      type = types.nullOr absolutePath;
+      default = null;
+      example = lib.literalExpression "config.age.secrets.beeper-bridge-key.path";
+      description = ''
+        Key Rakazo must send to the bridge as `Authorization: Bearer <key>`:
+        a root-only file, decrypted by agenix (make one with
+        `openssl rand -hex 32`). Paste the same key into Rakazo's MCP
+        integration as the token. Required with `enable`.
+      '';
+    };
+    desktop = {
+      enable = lib.mkEnableOption ''
+        running Beeper Desktop as a user service in `user`'s graphical
+        session, restarted if it stops, so the bridge always has something
+        to read from. Started by hand from a launcher, Beeper dies with the
+        desktop shell when a rebuild restarts it, and nothing brings it back.
+        To quit it for real, `systemctl --user stop beeper-desktop`
+      '';
+      user = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "alice";
+        description = "The user whose graphical session runs Beeper Desktop. Required with `desktop.enable`.";
+      };
+      package = lib.mkPackageOption pkgs "beeper" { };
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     systemd.services.beeper-bridge = {
-        description = "Read-only Beeper bridge for Rakazo bots";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
-        unitConfig = {
-          ConditionPathExists = cfg.tokenFile;
-          StartLimitIntervalSec = 0;
-        };
-        environment = {
-          BEEPER_BASE_URL = cfg.beeperUrl;
-          BRIDGE_HOST = "127.0.0.1";
-          BRIDGE_PORT = toString cfg.port;
-        };
-        serviceConfig = {
-          ExecStart = lib.getExe beeper-bridge;
-          LoadCredential = [
-            "beeper-token:${cfg.tokenFile}"
-            "bridge-key:${cfg.keyFile}"
-          ];
-          Restart = "on-failure";
-          RestartSec = 30;
-          RestartPreventExitStatus = 3;
-          DynamicUser = true;
-          IPAddressAllow = "localhost";
-          IPAddressDeny = "any";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          CapabilityBoundingSet = "";
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
-          PrivateDevices = true;
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectKernelLogs = true;
-          ProtectControlGroups = true;
-          ProtectClock = true;
-          ProtectHostname = true;
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          LockPersonality = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [ "@system-service" ];
-        };
+      description = "Read-only Beeper bridge for Rakazo bots";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      unitConfig = {
+        ConditionPathExists = cfg.tokenFile;
+        StartLimitIntervalSec = 0;
       };
+      environment = {
+        BEEPER_BASE_URL = cfg.beeperUrl;
+        BRIDGE_HOST = "127.0.0.1";
+        BRIDGE_PORT = toString cfg.port;
+      };
+      serviceConfig = {
+        ExecStart = lib.getExe beeper-bridge;
+        LoadCredential = [
+          "beeper-token:${cfg.tokenFile}"
+          "bridge-key:${cfg.keyFile}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 30;
+        RestartPreventExitStatus = 3;
+        DynamicUser = true;
+        IPAddressAllow = "localhost";
+        IPAddressDeny = "any";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+      };
+    };
 
     # Tied to the graphical session like the desktop shell: it starts with the
     # session, stops at logout, and comes back if it exits for any reason.

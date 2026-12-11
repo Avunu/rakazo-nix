@@ -118,7 +118,10 @@ in
 
   config = mkIf cfg.enable {
     environment.systemPackages = lib.optional cfg.recorder.enable (
-      pkgs.callPackage ../../pkgs/meeting-record.nix { inherit (cfg) baseDir; inherit (cfg.recorder) voiceModel; }
+      pkgs.callPackage ../../pkgs/meeting-record.nix {
+        inherit (cfg) baseDir;
+        inherit (cfg.recorder) voiceModel;
+      }
     );
     # Only some share/ folders reach /run/current-system/sw by default. This
     # puts the bar plugin at /run/current-system/sw/share/noctalia-plugins,

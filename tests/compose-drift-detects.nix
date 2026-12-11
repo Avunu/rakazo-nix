@@ -7,7 +7,12 @@
   compose-drift,
 }:
 let
-  inherit (callPackage ./support/compose.nix { }) composeFile manifestJson lockFile rev;
+  inherit (callPackage ./support/compose.nix { })
+    composeFile
+    manifestJson
+    lockFile
+    rev
+    ;
 in
 runCommand "compose-drift-test"
   {

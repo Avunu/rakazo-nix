@@ -30,7 +30,8 @@ let
       pipewire
       util-linux
       wireplumber
-    ] ++ lib.optional (voiceModel != null) piper-tts;
+    ]
+    ++ lib.optional (voiceModel != null) piper-tts;
     text = ''
       # Bot-free meeting recording. `start` runs two PipeWire captures: the
       # default mic, and the monitor of the default output (a copy of whatever
@@ -187,7 +188,7 @@ let
   # through an older meeting-record that read any argument as a name.
   status = writeShellApplication {
     name = "meeting-record-status";
-    text = ''exec ${recorder}/bin/meeting-record status'';
+    text = "exec ${recorder}/bin/meeting-record status";
   };
 in
 symlinkJoin {

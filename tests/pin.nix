@@ -7,7 +7,9 @@
   imageLock,
 }:
 let
-  url = builtins.match ''.*url = "github:elie222/rakazo/([^"]*)";.*'' (builtins.readFile ../flake.nix);
+  url = builtins.match ''.*url = "github:elie222/rakazo/([^"]*)";.*'' (
+    builtins.readFile ../flake.nix
+  );
   original = (lib.importJSON ../flake.lock).nodes.rakazo.original;
 in
 assert url != null;

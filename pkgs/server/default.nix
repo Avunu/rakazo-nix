@@ -70,8 +70,7 @@ let
       let
         rel = lib.removePrefix "${toString upstream}/" (toString path);
       in
-      lib.cleanSourceFilter path type
-      && !(lib.any (d: rel == d || lib.hasPrefix "${d}/" rel) dropped);
+      lib.cleanSourceFilter path type && !(lib.any (d: rel == d || lib.hasPrefix "${d}/" rel) dropped);
   };
 
   # What every pnpm run in the build gets. The version switch is off: pnpm would

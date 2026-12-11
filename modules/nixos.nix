@@ -106,15 +106,15 @@ let
   rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix (
     {
       inherit rakazo-secrets;
-    inherit (cfg)
-      webPort
-      apiPort
-      secretsFile
-      ;
-    inherit computerRef;
-    computerProvider = cfg.computers.provider;
-    backupDir = if cfg.backup.enable then cfg.backup.dir else "";
-  }
+      inherit (cfg)
+        webPort
+        apiPort
+        secretsFile
+        ;
+      inherit computerRef;
+      computerProvider = cfg.computers.provider;
+      backupDir = if cfg.backup.enable then cfg.backup.dir else "";
+    }
     // cfg.hostCheck.args
   );
 
@@ -572,13 +572,10 @@ in
           WorkingDirectory = "${app}/apps/api";
           TimeoutStartSec = "30min";
         }
-        //
-          secretsFor "migrate"
-            [
-              "DATABASE_URL"
-              "DATABASE_MIGRATION_URL"
-            ]
-            "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js";
+        // secretsFor "migrate" [
+          "DATABASE_URL"
+          "DATABASE_MIGRATION_URL"
+        ] "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js";
       };
 
       rakazo-api = {
@@ -598,7 +595,9 @@ in
           # Stop on SIGUSR2 so a run in progress can drain (upstream's stop signal).
           KillSignal = "SIGUSR2";
         }
-        // secretsFor "api" (fileNamesOf "api") "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/index.js";
+        //
+          secretsFor "api" (fileNamesOf "api")
+            "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/index.js";
       };
 
       rakazo-worker = {

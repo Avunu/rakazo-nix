@@ -23,8 +23,7 @@ in
   systemd.services.rakazo-test-secrets = {
     description = "Write test secrets, as agenix would decrypt them";
     wantedBy = [ "multi-user.target" ];
-    before = [ "rakazo.target" ]
-    ++ map (s: "${s}.service") readers;
+    before = [ "rakazo.target" ] ++ map (s: "${s}.service") readers;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;

@@ -197,7 +197,9 @@ let
   swapped = evalHost {
     services.rakazo-nix = {
       enable = true;
-      images.computer = nixpkgs.legacyPackages.${system}.runCommand "fake-computer-image" { } "touch $out";
+      images.computer =
+        nixpkgs.legacyPackages.${system}.runCommand "fake-computer-image" { }
+          "touch $out";
     };
   };
 
@@ -208,7 +210,9 @@ let
   secretNames =
     config: name:
     lib.splitString "," (lib.elemAt (lib.splitString " " (unit config name).serviceConfig.ExecStart) 1);
-  has = env: name: value: env ? ${name} && env.${name} == value;
+  has =
+    env: name: value:
+    env ? ${name} && env.${name} == value;
   # The units that read the secrets file.
   secretUnits = [
     "db-password"
@@ -276,7 +280,9 @@ let
       && !(lib.elem "rakazo-migrate.service" enabled.systemd.targets.rakazo.wants)
     ))
     (expect "every unit that reads secrets gets the secrets file and nothing else" (
-      lib.all (s: lib.elem "secrets:${secretsFile}" (unit enabled s).serviceConfig.LoadCredential) secretUnits
+      lib.all (
+        s: lib.elem "secrets:${secretsFile}" (unit enabled s).serviceConfig.LoadCredential
+      ) secretUnits
     ))
     (expect "only migrate gets the owner login" (
       lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled "migrate")
@@ -303,7 +309,8 @@ let
     ))
     (expect "the secrets file is checked before anything reads it" (
       lib.elem "rakazo-supervisor.service" enabled.systemd.services.rakazo-secrets-valid.before
-      && lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled "secrets-valid").serviceConfig.ExecStart
+      && lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled "secrets-valid")
+      .serviceConfig.ExecStart
     ))
     (expect "options reach the API and the supervisor" (
       has (envOf configured "supervisor") "RAKAZO_COMPUTER_MEMORY" "none"
@@ -326,16 +333,18 @@ let
       && !(envOf configured "web" ? SANDBOX_IDLE_MS)
     ))
     (expect "Compose-only values stay out of the host units" (
-      lib.all (
-        s:
-        !(envOf enabled s ? EMAIL_COPY_DIR)
-        && !(envOf enabled s ? RAKAZO_LOOPBACK_HOST)
-        && !(envOf enabled s ? INGRESS_UPSTREAM_URL)
-        && !(envOf enabled s ? RAKAZO_UPDATER_URL)
-      ) [
-        "api"
-        "worker"
-      ]
+      lib.all
+        (
+          s:
+          !(envOf enabled s ? EMAIL_COPY_DIR)
+          && !(envOf enabled s ? RAKAZO_LOOPBACK_HOST)
+          && !(envOf enabled s ? INGRESS_UPSTREAM_URL)
+          && !(envOf enabled s ? RAKAZO_UPDATER_URL)
+        )
+        [
+          "api"
+          "worker"
+        ]
     ))
     (expect "services listen on loopback, on the configured ports" (
       has (envOf enabled "api") "API_HOST" "127.0.0.1"
@@ -367,8 +376,8 @@ let
       && lib.elem "Z /var/lib/rakazo/appdata - rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
     (expect "the web's asset archive is a writable folder bound over the read-only package's" (
-      lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo-nix.package}/apps/web/asset-archive"
-        (unit enabled "web").serviceConfig.BindPaths
+      lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo-nix.package}/apps/web/asset-archive" (unit enabled "web")
+      .serviceConfig.BindPaths
       && lib.elem "d /var/lib/rakazo/webassets 0700 rakazo rakazo -" enabled.systemd.tmpfiles.rules
     ))
     (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
@@ -384,8 +393,7 @@ let
       ) (failedAssertions revMismatch)
     ))
     (expect "the computer image is a plain package that can be swapped" (
-      swapped.services.rakazo-nix.images.computer.name == "fake-computer-image"
-      && evaluates swapped != ""
+      swapped.services.rakazo-nix.images.computer.name == "fake-computer-image" && evaluates swapped != ""
     ))
     (expect "secretsFile is required" (!(builtins.tryEval (evaluates noSecretsFile)).success))
     (expect "the bridges read agenix keys and generate none" (
@@ -427,8 +435,10 @@ let
       && has (envOf contributed "api") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
       && has (envOf contributed "worker") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
       && !(envOf contributed "web" ? INCUS_SANDBOX_URL)
-      && lib.elem "INCUS_SANDBOX_CLIENT_KEY:/var/lib/incus-client/client.key" (unit contributed "api").serviceConfig.LoadCredential
-      && lib.hasInfix " --credential INCUS_SANDBOX_CLIENT_KEY -- " (unit contributed "api").serviceConfig.ExecStart
+      && lib.elem "INCUS_SANDBOX_CLIENT_KEY:/var/lib/incus-client/client.key" (unit contributed "api")
+      .serviceConfig.LoadCredential
+      && lib.hasInfix " --credential INCUS_SANDBOX_CLIENT_KEY -- " (unit contributed "api")
+      .serviceConfig.ExecStart
       && !(lib.hasInfix "--credential" (unit contributed "worker").serviceConfig.ExecStart)
     ))
     (expect "a credential from the Nix store is refused" (
