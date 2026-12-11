@@ -303,17 +303,17 @@
     "rakazo": {
       "flake": false,
       "locked": {
-        "lastModified": 1796877468,
-        "narHash": "sha256-Nx3dT2hJWRNtQ5f2Kfgjv+BqV6XFaHH/B+J/R9d0TzY=",
+        "lastModified": 1796977917,
+        "narHash": "sha256-ZSVAz7WAuj/yng3H2ktuoMV5Fen61PoIHOE0foC8wB4=",
         "owner": "elie222",
         "repo": "rakazo",
-        "rev": "22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
+        "rev": "7330162c68691d1fe9218af25ed8ec426d615e8d",
         "type": "github"
       },
       "original": {
         "owner": "elie222",
+        "ref": "v0.26.0",
         "repo": "rakazo",
-        "rev": "22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
         "type": "github"
       }
     },

@@ -331,6 +331,7 @@ let
         !(envOf enabled s ? EMAIL_COPY_DIR)
         && !(envOf enabled s ? RAKAZO_LOOPBACK_HOST)
         && !(envOf enabled s ? INGRESS_UPSTREAM_URL)
+        && !(envOf enabled s ? RAKAZO_UPDATER_URL)
       ) [
         "api"
         "worker"

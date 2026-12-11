@@ -50,6 +50,7 @@ let
     "EMAIL_COPY_DIR"
     "INGRESS_UPSTREAM_URL"
     "RAKAZO_LOOPBACK_HOST"
+    "RAKAZO_UPDATER_URL"
   ];
   literalsOf =
     service:

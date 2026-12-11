@@ -1,21 +1,22 @@
 {
-  "rev": "22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
+  "rev": "7330162c68691d1fe9218af25ed8ec426d615e8d",
   "images": {
     "app": {
       "name": "ghcr.io/elie222/rakazo/app",
-      "tag": "sha-22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
-      "digest": "sha256:3967497c65c8d230d273a4a7dc78092928f9b7b469b7caea5c2d597eeba73a51"
+      "tag": "sha-7330162c68691d1fe9218af25ed8ec426d615e8d",
+      "digest": "sha256:59bc00943140427bab98a202f4b481b03938a9ac49ee4b8941d4915a7471aaa2"
     },
     "computer": {
       "name": "ghcr.io/elie222/rakazo/computer",
-      "tag": "sha-22aeb7fa8f57798ed4fd5fa953c0f62366b9da44",
-      "digest": "sha256:c46983cd0c40a16ddc8eb17222f98966992c2196c9a457c0b5237620f081571b",
-      "hash": "sha256-Ro9VBoSyOJZRd7wsznxGSopd9jTRElNS1ieLoHcCuFM="
+      "tag": "sha-7330162c68691d1fe9218af25ed8ec426d615e8d",
+      "digest": "sha256:d3d3d0299f4babd414d918479b4ad45c156cceeab40c1ea79b3e1a74bc60c45d",
+      "hash": "sha256-0KC5aPUHJ365AAdkZILN27HDuXFnCpI4Gp0xehHyhJQ="
     },
     "postgres": {
       "name": "postgres",
       "tag": "16",
       "digest": "sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5"
     }
-  }
+  },
+  "version": "0.26.0"
 }

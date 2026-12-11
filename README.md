@@ -594,7 +594,7 @@ the secrets it reads, and `rakazo-wait-http` is the health wait after a service 
 These are run by hand: `rakazo`, `rakazo-check`, `rakazo-update`, `rakazo-secrets generate` (from a
 checkout) and `beeper-bridge-login`.
 
-The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL` and `RAKAZO_LOOPBACK_HOST` are not set. A model server on this machine is reached at `127.0.0.1`, and upstream's personal local CLI model providers are not blocked here (upstream blocks them only inside containers).
+The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL`, `RAKAZO_LOOPBACK_HOST` and `RAKAZO_UPDATER_URL` are not set. A model server on this machine is reached at `127.0.0.1`, and upstream's personal local CLI model providers are not blocked here (upstream blocks them only inside containers).
 
 ## Troubleshooting
 

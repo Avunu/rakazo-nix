@@ -7,7 +7,7 @@
     # pins both the code and the dependencies that run. The image lock must name the same
     # commit; the module refuses a mismatch.
     rakazo = {
-      url = "github:elie222/rakazo/22aeb7fa8f57798ed4fd5fa953c0f62366b9da44";
+      url = "github:elie222/rakazo/v0.26.0";
       flake = false;
     };
     flake-parts = {

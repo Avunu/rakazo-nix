@@ -1,7 +1,7 @@
 # Status
 
 Rakazo runs as native systemd services on the host. The server is built from the upstream commit
-pinned in `flake.nix` (`22aeb7f`, also recorded in `image-lock.json`). Docker runs only the bot
+pinned in `flake.nix` (the release in `image-lock.json`). Docker runs only the bot
 computers.
 
 ## Done
