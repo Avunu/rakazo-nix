@@ -78,6 +78,13 @@ runCommand "rakazo-check-test"
     done
     [ "$(grep -c '^ok ' <<<"$output")" = 6 ] || failed "all-ok: expected six ok lines"
 
+    # Without the Docker provider there is no Docker or bot image to check.
+    code=0
+    output=$(RAKAZO_CHECK_COMPUTERS=none RAKAZO_DOCKER_SOCKET=$PWD/none.sock rakazo-check 2>&1) || code=$?
+    echo "--- no-docker (exit $code)"; echo "$output"
+    [ "$code" -eq 0 ] || failed "no-docker: expected success"
+    grep -Eq '^(ok|FAIL) +(docker|images)' <<<"$output" && failed "no-docker: Docker was checked"
+
     # What this host's socket served before the switch: Podman's compat API.
     expect podman fail '^FAIL +docker +.*Podman' \
       '{"ApiVersion":"1.44","Components":[{"Name":"Podman Engine","Version":"5.8.7"}]}'

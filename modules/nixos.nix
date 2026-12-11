@@ -5,58 +5,29 @@
   ...
 }:
 let
-  cfg = config.services.rakazo-nix;
-  docker = config.virtualisation.docker.package;
-  podman = config.virtualisation.podman;
+  server = import ../lib/server.nix { inherit config lib pkgs; };
+  inherit (server)
+    cfg
+    computerRef
+    imageLock
+    manifest
+    nodejs
+    supervisorUrl
+    dataDir
+    fileNamesOf
+    secretsFor
+    waitHttp
+    ;
   inherit (lib) mkOption types;
 
   # The server: Rakazo's api, worker, web and sandbox supervisor, built from its pnpm lock
   # (pkgs/server/default.nix). The flake sets it.
   app = cfg.package;
-  nodejs = pkgs.nodejs_24;
 
-  # The image lock: the upstream commit this repo pins, and the sandbox computer image
-  # (the one Docker runs for each bot) with its registry name, tag, digest and the Nix
-  # hash of the tarball. rakazo-update writes it; review it together with flake.lock.
-  imageLock = lib.importJSON ../image-lock.json;
-
-  computerImage = imageLock.images.computer;
-  computerRef = "${computerImage.name}:${computerImage.tag}";
-
-  # The Compose translation: upstream's environment for each service, by variable name. The
-  # native services start from these values and replace the container-only ones (paths,
-  # host names) below. The drift check keeps this in step with the Compose file.
-  manifest = import ../lib/manifest.nix {
-    inherit (cfg) webPort apiPort;
-    computerMemory = cfg.computer.memory;
-    computerCpus = toString cfg.computer.cpus;
-    computerPidsLimit = toString cfg.computer.pidsLimit;
-    # The supervisor confines bot computers with this module's own nftables table
-    # (computer.network.isolate), which upstream can't see, so `open` is the honest setting.
-    computerEgress = "open";
-    appTag = "sha-${imageLock.rev}";
-  };
-
-  supervisorPort = 7091;
   webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
   apiUrl = "http://127.0.0.1:${toString cfg.apiPort}";
-  supervisorUrl = "http://127.0.0.1:${toString supervisorPort}";
-  dataDir = "${cfg.stateDir}/appdata";
   # Recent builds' hashed assets, so open tabs keep loading after a deploy.
   webAssetsDir = "${cfg.stateDir}/webassets";
-
-  # What a service reads from the secrets file: every name upstream gives it, except the
-  # database owner's own logins, which only the database setup and the migration hold.
-  ownerOnly = [
-    "POSTGRES_PASSWORD"
-    "POSTGRES_APP_PASSWORD"
-    "DATABASE_MIGRATION_URL"
-  ];
-  fileNamesOf =
-    service:
-    lib.subtractLists ownerOnly (
-      lib.attrNames manifest.${service}.environment ++ manifest.${service}.passthrough or [ ]
-    );
 
   # Non-secret settings, in upstream's variable names. They go to the services that read
   # them (api and worker), never into the secrets file.
@@ -91,6 +62,7 @@ let
     RAKAZO_ENV_FILE = "none";
     DATA_DIR = dataDir;
     API_URL = webOrigin;
+    SANDBOX_PROVIDER = cfg.computers.provider;
     SANDBOX_SUPERVISOR_URL = supervisorUrl;
   };
   apiEnvironment =
@@ -103,8 +75,10 @@ let
       WEB_ORIGIN = webOrigin;
     }
     // settings
+    // cfg.units.api.environment
     // cfg.extraSettings;
-  workerEnvironment = literalsOf "worker" // shared // settings // cfg.extraSettings;
+  workerEnvironment =
+    literalsOf "worker" // shared // settings // cfg.units.worker.environment // cfg.extraSettings;
   webEnvironment =
     literalsOf "web"
     // {
@@ -113,20 +87,8 @@ let
       WEB_PORT = toString cfg.webPort;
       API_PROXY_TARGET = apiUrl;
     }
+    // cfg.units.web.environment
     // lib.intersectAttrs manifest.web.environment cfg.extraSettings;
-  supervisorEnvironment =
-    literalsOf "supervisor"
-    // {
-      DATA_DIR = dataDir;
-      SUPERVISOR_HOST = "127.0.0.1";
-      SUPERVISOR_PORT = toString supervisorPort;
-      # Upstream publishes the bot screens to the supervisor's network for Compose's web
-      # container to join. Here the web server is a host process, so each screen is
-      # published on loopback instead, which is what host-run supervisors use.
-      SANDBOX_SCREEN_NETWORK = "published";
-    }
-    // lib.intersectAttrs manifest.supervisor.environment cfg.extraSettings;
-
   # Sets the database owner's password from the secrets file on every start of the stack,
   # so the migration login (and the setup) match what the secrets file says.
   setDbPassword = pkgs.writeShellApplication {
@@ -138,72 +100,7 @@ let
     '';
   };
 
-  # Runs a command with the secrets-file variables it may read, exported. A variable the
-  # unit already sets keeps the module's value.
-  rakazoEnv = pkgs.writeShellApplication {
-    name = "rakazo-env";
-    text = ''
-      names=$1 file=$2
-      shift 2
-      [ "''${1:-}" = -- ] && shift
-      while IFS= read -r line || [ -n "$line" ]; do
-        case $line in
-          "" | '#'*) continue ;;
-        esac
-        key=''${line%%=*}
-        [ "$key" != "$line" ] || continue
-        case ",$names," in
-          *",$key,"*) ;;
-          *) continue ;;
-        esac
-        if [ -z "''${!key+x}" ]; then
-          export "$key=''${line#*=}"
-        fi
-      done <"$file"
-      exec "$@"
-    '';
-  };
-
-  # A unit's command, with the secrets-file variables it may read (see rakazo-env).
-  withSecrets =
-    names: command:
-    "${rakazoEnv}/bin/rakazo-env ${lib.concatStringsSep "," names} %d/secrets -- ${command}";
-
-  # The health wait runs as the unit's ExecStartPost, so the unit counts as started only
-  # once the URL answers. It fails the unit at the deadline, instead of hanging the switch.
-  waitHttp = pkgs.writeShellApplication {
-    name = "rakazo-wait-http";
-    runtimeInputs = [ pkgs.curl ];
-    text = ''
-      url=$1
-      deadline=$((SECONDS + ${toString cfg.startTimeout}))
-      until curl -fsS -o /dev/null --max-time 5 "$url"; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
-          echo "rakazo: $url did not answer within ${toString cfg.startTimeout}s" >&2
-          exit 1
-        fi
-        sleep 1
-      done
-    '';
-  };
-
-  # Upstream's supervisor runs its TypeScript through tsx; the built package carries it.
-  tsx = "${app}/infra/sandboxes/supervisor/node_modules/tsx/dist/cli.mjs";
-
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
-  # Loads the pinned bot-computer image under the name the supervisor asks for, so bot
-  # computers start without the supervisor pulling from the registry. It runs again
-  # whenever the store path changes, and after every Docker prune (a prune with --all
-  # deletes the image whenever no bot is running).
-  rakazo-computer-image = pkgs.writeShellApplication {
-    name = "rakazo-computer-image";
-    runtimeInputs = [ docker ];
-    text = ''
-      ${docker}/bin/docker load -i ${cfg.images.computer}
-      ${docker}/bin/docker image inspect ${lib.escapeShellArg computerRef} >/dev/null
-    '';
-  };
-
   # Upstream's secrets file is checked before anything that reads it starts.
   rakazo-check = pkgs.callPackage ../pkgs/rakazo-check.nix (
     {
@@ -214,6 +111,7 @@ let
       secretsFile
       ;
     inherit computerRef;
+    computerProvider = cfg.computers.provider;
     backupDir = if cfg.backup.enable then cfg.backup.dir else "";
   }
     // cfg.hostCheck.args
@@ -322,38 +220,13 @@ let
     }
   '';
 
-  # Bot computers may reach the internet, their own network and DNS, but not
-  # this host or any private range. Addresses are matched, not interfaces:
-  # the supervisor names networks at runtime, but they all come from the pool.
-  # Accepting here never overrides Docker's own rules; dropping is final.
-  computerFirewall = pkgs.writeText "rakazo-computers.nft" ''
-    table inet rakazo-computers
-    delete table inet rakazo-computers
-    table inet rakazo-computers {
-      set private {
-        type ipv4_addr
-        flags interval
-        elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
-                     169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }
-      }
-      chain input {
-        type filter hook input priority filter - 5; policy accept;
-        ip saddr ${cfg.computer.network.pool} meta l4proto { tcp, udp } th dport 53 accept
-        ip saddr ${cfg.computer.network.pool} ct state new drop
-      }
-      chain forward {
-        type filter hook forward priority filter - 5; policy accept;
-        ip saddr != ${cfg.computer.network.pool} accept
-        ct state established,related accept
-        ip daddr ${cfg.computer.network.pool} accept
-        meta l4proto { tcp, udp } th dport 53 accept
-        ip daddr @private drop
-      }
-    }
-  '';
 in
 {
-  imports = [ ./common.nix ];
+  imports = [
+    ./common.nix
+    ./incus.nix
+  ]
+  ++ lib.attrValues (import ../lib/entries.nix lib ./server);
 
   options.services.rakazo-nix = {
     enable = lib.mkEnableOption "Rakazo, run as native services on this host";
@@ -384,22 +257,6 @@ in
       '';
     };
 
-    images.computer = mkOption {
-      type = types.package;
-      default = pkgs.dockerTools.pullImage {
-        imageName = computerImage.name;
-        imageDigest = computerImage.digest;
-        hash = computerImage.hash;
-        finalImageTag = computerImage.tag;
-      };
-      defaultText = lib.literalMD "the bot computer image pinned in `image-lock.json`, as a `dockerTools.pullImage` of its digest";
-      description = ''
-        The bot computer image tarball, loaded into Docker from the Nix store
-        for the supervisor to start each bot's computer from. Override it with
-        any image tarball (tests use this to swap in a tiny stand-in).
-      '';
-    };
-
     webPort = mkOption {
       type = types.port;
       default = 5173;
@@ -421,55 +278,52 @@ in
       '';
     };
 
-    computer = {
-      memory = mkOption {
-        type = types.str;
-        default = "1536m";
-        example = "2g";
-        description = ''
-          Memory cap per bot computer, which also caps swap. Upstream's default
-          is `2g`; this is lower so a few bots leave room on the workstation.
-          `none` removes the cap.
-        '';
-      };
-      cpus = mkOption {
-        type = types.oneOf [
-          types.ints.positive
-          types.float
-          types.str
-        ];
-        default = 2;
-        description = "CPU cores per bot computer (fractions allowed). `none` removes the cap.";
-      };
-      pidsLimit = mkOption {
-        type = types.either types.ints.positive types.str;
-        default = 2048;
-        description = "Process limit per bot computer. `none` removes the cap.";
-      };
-      network = {
-        isolate = mkOption {
-          type = types.bool;
-          default = true;
-          description = ''
-            Block bot computers from this host and from private networks
-            (LAN, Tailscale, link-local), while still letting them reach the
-            internet and DNS. Bots browse on their own and read untrusted
-            pages, so without this one could reach anything listening on the
-            workstation or the LAN.
-          '';
-        };
-        pool = mkOption {
-          type = types.str;
-          default = "172.30.0.0/16";
-          description = ''
-            Address range Docker hands out, in /24s, to every network created
-            without an explicit subnet: the per-bot networks the supervisor
-            makes. Isolation matches traffic by this range. It must not overlap
-            your LAN.
-          '';
-        };
-      };
+    computers.provider = mkOption {
+      type = types.enum [
+        "docker"
+        "incus"
+        "none"
+      ];
+      default = "docker";
+      description = ''
+        What runs the bots' computers. `docker` starts them as containers on this host,
+        through upstream's supervisor. `incus` is for an Incus server (modules/incus.nix).
+        `none` runs bots without computers.
+      '';
     };
+
+    # What another module adds to a unit, without overriding the unit itself.
+    units =
+      lib.genAttrs
+        [
+          "api"
+          "worker"
+          "web"
+          "supervisor"
+          "migrate"
+        ]
+        (unit: {
+          environment = mkOption {
+            type = types.attrsOf types.str;
+            default = { };
+            description = ''
+              Non-secret variables for rakazo-${unit}, over the module's own values.
+              `extraSettings` still wins.
+            '';
+          };
+          credentials = mkOption {
+            type = types.attrsOf absolutePath;
+            default = { };
+            example = {
+              INCUS_SANDBOX_CLIENT_KEY = "/var/lib/rakazo-incus/client.key";
+            };
+            description = ''
+              Variables for rakazo-${unit} read from files when it starts: each is the
+              whole content of its file, loaded as a systemd credential, and wins over the
+              secrets file. The files must exist before the unit starts.
+            '';
+          };
+        });
 
     secretsFile = mkOption {
       type = absolutePath;
@@ -583,17 +437,6 @@ in
       '';
     };
 
-    dockerUsers = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      example = [ "alice" ];
-      description = ''
-        Users added to the `docker` group, to run `docker` by hand. The group is
-        root-equivalent: its members can start privileged containers. The
-        supervisor gets the group through its own unit, so it doesn't need this.
-      '';
-    };
-
     backup = {
       enable = mkOption {
         type = types.bool;
@@ -615,11 +458,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # Bot computers run through Docker, which the supervisor drives. Podman's compat socket
-    # would claim `docker` and /run/docker.sock, so it stays off here.
-    virtualisation.podman.dockerCompat = lib.mkForce false;
-    virtualisation.podman.dockerSocket.enable = lib.mkForce false;
-
     users.users.rakazo = {
       isSystemUser = true;
       group = "rakazo";
@@ -628,7 +466,6 @@ in
       description = "Rakazo's services";
     };
     users.groups.rakazo = { };
-    users.groups.docker.members = cfg.dockerUsers;
 
     services.postgresql = {
       enable = true;
@@ -657,31 +494,6 @@ in
       ];
     };
 
-    virtualisation.docker = {
-      enable = true;
-      # Upstream's production daemon config, read from the pinned commit so
-      # it moves with the lock: live restore, bounded local logs,
-      # no-new-privileges by default, and kernel NAT instead of the
-      # userland proxy.
-      daemon.settings =
-        lib.importJSON "${cfg.upstream}/infra/compose/docker-daemon.json"
-        // lib.optionalAttrs cfg.computer.network.isolate {
-          default-address-pools = [
-            {
-              base = cfg.computer.network.pool;
-              size = 24;
-            }
-          ];
-        };
-      # Bot computers come from the pinned image in the Nix store, so Docker
-      # keeps only what a running bot uses. Named volumes are never pruned.
-      autoPrune = {
-        enable = lib.mkDefault true;
-        dates = lib.mkDefault "weekly";
-        flags = lib.mkDefault [ "--all" ];
-      };
-    };
-
     # CVE-2026-98432 host mitigation (see the hostTcpMitigation option).
     # A header length above 5 words means the IPv4 header has options.
     boot.kernel.sysctl = lib.mkIf cfg.hostTcpMitigation {
@@ -697,7 +509,6 @@ in
         "rakazo-api.service"
         "rakazo-worker.service"
         "rakazo-web.service"
-        "rakazo-supervisor.service"
       ];
     };
 
@@ -709,7 +520,6 @@ in
         before = [
           "rakazo-db-password.service"
           "rakazo-migrate.service"
-          "rakazo-supervisor.service"
         ];
         serviceConfig = {
           Type = "oneshot";
@@ -729,9 +539,8 @@ in
         serviceConfig = {
           Type = "oneshot";
           User = "postgres";
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets [ "POSTGRES_PASSWORD" ] "${setDbPassword}/bin/rakazo-db-password";
-        };
+        }
+        // secretsFor "db-password" [ "POSTGRES_PASSWORD" ] "${setDbPassword}/bin/rakazo-db-password";
       };
 
       # Creates the schema and the runtime login. Runs before the API and worker start
@@ -752,67 +561,62 @@ in
           RAKAZO_ENV_FILE = "none";
           RAKAZO_DB_PACKAGE_DIR = "${app}/packages/db";
           PRISMA_SCHEMA_ENGINE_BINARY = "${pkgs.prisma-engines}/bin/schema-engine";
-        };
+        }
+        // cfg.units.migrate.environment;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
           User = "rakazo";
           Group = "rakazo";
           WorkingDirectory = "${app}/apps/api";
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets [
-            "DATABASE_URL"
-            "DATABASE_MIGRATION_URL"
-          ] "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js";
           TimeoutStartSec = "30min";
-        };
+        }
+        //
+          secretsFor "migrate"
+            [
+              "DATABASE_URL"
+              "DATABASE_MIGRATION_URL"
+            ]
+            "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js";
       };
 
       rakazo-api = {
         description = "Rakazo API";
         partOf = [ "rakazo.target" ];
         requires = [ "rakazo-migrate.service" ];
-        after = [
-          "rakazo-migrate.service"
-          "rakazo-supervisor.service"
-        ];
-        wants = [ "rakazo-supervisor.service" ];
+        after = [ "rakazo-migrate.service" ];
         environment = apiEnvironment;
         serviceConfig = {
           User = "rakazo";
           Group = "rakazo";
           WorkingDirectory = app;
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets (fileNamesOf "api") "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/index.js";
           ExecStartPost = "${waitHttp}/bin/rakazo-wait-http ${apiUrl}/health";
           Restart = "on-failure";
           RestartSec = 5;
           TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
           # Stop on SIGUSR2 so a run in progress can drain (upstream's stop signal).
           KillSignal = "SIGUSR2";
-        };
+        }
+        // secretsFor "api" (fileNamesOf "api") "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/index.js";
       };
 
       rakazo-worker = {
         description = "Rakazo background worker";
         partOf = [ "rakazo.target" ];
         requires = [ "rakazo-migrate.service" ];
-        after = [
-          "rakazo-migrate.service"
-          "rakazo-supervisor.service"
-        ];
-        wants = [ "rakazo-supervisor.service" ];
+        after = [ "rakazo-migrate.service" ];
         environment = workerEnvironment;
         serviceConfig = {
           User = "rakazo";
           Group = "rakazo";
           WorkingDirectory = app;
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets (fileNamesOf "worker") "${nodejs}/bin/node --enable-source-maps --max-semi-space-size=64 ${app}/apps/worker/dist/index.js";
           Restart = "on-failure";
           RestartSec = 5;
           KillSignal = "SIGUSR2";
-        };
+        }
+        //
+          secretsFor "worker" (fileNamesOf "worker")
+            "${nodejs}/bin/node --enable-source-maps --max-semi-space-size=64 ${app}/apps/worker/dist/index.js";
       };
 
       rakazo-web = {
@@ -828,59 +632,12 @@ in
           # The asset archive is written inside the (read-only) package; bind the
           # state folder over the directory the package ships for it.
           BindPaths = [ "${webAssetsDir}:${app}/apps/web/asset-archive" ];
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets (fileNamesOf "web") "${nodejs}/bin/node ${app}/apps/web/dist-server/index.js";
           ExecStartPost = "${waitHttp}/bin/rakazo-wait-http ${webOrigin}/";
           Restart = "on-failure";
           RestartSec = 5;
           TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
-        };
-      };
-
-      # Starts the bot computers. It needs Docker, the only root-equivalent part of the
-      # stack, so it joins the docker group and nothing else gets that group.
-      rakazo-supervisor = {
-        description = "Rakazo sandbox supervisor (starts bot computers)";
-        partOf = [ "rakazo.target" ];
-        requires = [
-          "docker.service"
-          "rakazo-computer-image.service"
-          "rakazo-secrets-valid.service"
-        ];
-        after = [
-          "docker.service"
-          "rakazo-computer-image.service"
-          "rakazo-secrets-valid.service"
-        ];
-        environment = supervisorEnvironment;
-        serviceConfig = {
-          User = "rakazo";
-          Group = "rakazo";
-          SupplementaryGroups = [ "docker" ];
-          WorkingDirectory = "${app}/infra/sandboxes/supervisor";
-          LoadCredential = [ "secrets:${cfg.secretsFile}" ];
-          ExecStart = withSecrets (fileNamesOf "supervisor") "${nodejs}/bin/node ${tsx} src/index.ts";
-          ExecStartPost = "${waitHttp}/bin/rakazo-wait-http ${supervisorUrl}/health";
-          Restart = "on-failure";
-          RestartSec = 5;
-          TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
-        };
-      };
-
-      rakazo-computer-image = {
-        description = "Load the pinned bot-computer image under the name the supervisor asks for";
-        partOf = [ "rakazo.target" ];
-        wantedBy = [ "docker-prune.service" ];
-        after = [
-          "docker.service"
-          "docker-prune.service"
-        ];
-        before = [ "rakazo-supervisor.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${rakazo-computer-image}/bin/rakazo-computer-image";
-        };
+        }
+        // secretsFor "web" (fileNamesOf "web") "${nodejs}/bin/node ${app}/apps/web/dist-server/index.js";
       };
 
       rakazo-tcp-mitigation = lib.mkIf cfg.hostTcpMitigation {
@@ -897,23 +654,6 @@ in
           ExecStart = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
           ExecReload = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
           ExecStop = "${pkgs.nftables}/bin/nft delete table ip rakazo-tcp-options";
-        };
-      };
-
-      rakazo-computer-firewall = lib.mkIf cfg.computer.network.isolate {
-        description = "Keep Rakazo bot computers off this host and private networks";
-        wantedBy = [
-          "multi-user.target"
-          "docker.service"
-        ];
-        before = [ "docker.service" ];
-        reloadIfChanged = true;
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
-          ExecReload = "${pkgs.nftables}/bin/nft -f ${computerFirewall}";
-          ExecStop = "${pkgs.nftables}/bin/nft delete table inet rakazo-computers";
         };
       };
 
@@ -967,32 +707,23 @@ in
           services.rakazo-nix.upstream at the commit image-lock.json records.
         '';
       }
-      # nixpkgs already rejects Podman's socket next to Docker, but its
-      # message doesn't say who needs Docker. Name the option to flip instead.
-      {
-        assertion = !podman.dockerCompat && !podman.dockerSocket.enable;
-        message = ''
-          services.rakazo-nix needs real Docker on /run/docker.sock, but
-          virtualisation.podman.dockerCompat or dockerSocket.enable is back on.
-          Something set it with mkForce or a higher priority; remove that, or
-          disable services.rakazo-nix.
-        '';
-      }
-      {
-        assertion =
-          let
-            m = builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/([0-9]+)" cfg.computer.network.pool;
-          in
-          m != null && lib.toInt (lib.head m) <= 24;
-        message = ''
-          services.rakazo-nix.computer.network.pool must be an IPv4 range of /24
-          or larger, such as "172.30.0.0/16": Docker splits it into one /24
-          per bot network.
-        '';
-      }
       {
         assertion = !(lib.hasPrefix builtins.storeDir cfg.secretsFile);
         message = "services.rakazo-nix.secretsFile is in the Nix store, which every user can read.";
+      }
+      {
+        assertion = lib.all (
+          unit:
+          lib.all (
+            name:
+            builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null
+            && !(lib.hasPrefix builtins.storeDir cfg.units.${unit}.credentials.${name})
+          ) (lib.attrNames cfg.units.${unit}.credentials)
+        ) (lib.attrNames cfg.units);
+        message = ''
+          services.rakazo-nix.units.*.credentials takes environment variable names, and
+          paths outside the Nix store (which every user can read).
+        '';
       }
     ];
   };

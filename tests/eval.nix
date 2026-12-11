@@ -128,6 +128,31 @@ let
     };
   };
 
+  noComputers = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      computers.provider = "none";
+    };
+  };
+  # What a module such as the Incus one adds to the api and worker.
+  contributed = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      computers.provider = "incus";
+      units.api = {
+        environment.INCUS_SANDBOX_URL = "https://127.0.0.1:8443";
+        credentials.INCUS_SANDBOX_CLIENT_KEY = "/var/lib/incus-client/client.key";
+      };
+      units.worker.environment.INCUS_SANDBOX_URL = "https://127.0.0.1:8443";
+    };
+  };
+  storeCredential = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      units.api.credentials.SOME_KEY = "${builtins.storeDir}/key";
+    };
+  };
+
   # A user's machine: the desktop module and no server.
   desktopOnly =
     (nixpkgs.lib.nixosSystem {
@@ -379,6 +404,34 @@ let
     (expect "a server host's rakazo-check also checks its connector" (
       bridgesWithKeys.services.rakazo-nix.hostCheck.args.beeperBridgeUrl == "http://127.0.0.1:23380"
       && enabled.services.rakazo-nix.hostCheck.args == { }
+    ))
+    (expect "without the docker provider there is no Docker, supervisor, image or bot firewall" (
+      evaluates noComputers != ""
+      && !noComputers.virtualisation.docker.enable
+      && noComputers.virtualisation.podman.dockerSocket.enable
+      && lib.all (n: !(noComputers.systemd.services ? ${n})) [
+        "rakazo-supervisor"
+        "rakazo-computer-image"
+        "rakazo-computer-firewall"
+      ]
+      && !(lib.elem "rakazo-supervisor.service" noComputers.systemd.targets.rakazo.wants)
+      && !(lib.elem "rakazo-supervisor.service" (unit noComputers "api").after)
+      && has (envOf noComputers "api") "SANDBOX_PROVIDER" "none"
+      && has (envOf noComputers "worker") "SANDBOX_PROVIDER" "none"
+      && has (envOf enabled "api") "SANDBOX_PROVIDER" "docker"
+    ))
+    (expect "a module's environment and credentials reach the units it names, and no other" (
+      evaluates contributed != ""
+      && has (envOf contributed "api") "SANDBOX_PROVIDER" "incus"
+      && has (envOf contributed "api") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
+      && has (envOf contributed "worker") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
+      && !(envOf contributed "web" ? INCUS_SANDBOX_URL)
+      && lib.elem "INCUS_SANDBOX_CLIENT_KEY:/var/lib/incus-client/client.key" (unit contributed "api").serviceConfig.LoadCredential
+      && lib.hasInfix " --credential INCUS_SANDBOX_CLIENT_KEY -- " (unit contributed "api").serviceConfig.ExecStart
+      && !(lib.hasInfix "--credential" (unit contributed "worker").serviceConfig.ExecStart)
+    ))
+    (expect "a credential from the Nix store is refused" (
+      lib.any (lib.hasInfix "units.*.credentials") (failedAssertions storeCredential)
     ))
     (expect "the computer image loads before the supervisor and after every prune" (
       lib.elem "docker-prune.service" enabled.systemd.services.rakazo-computer-image.wantedBy

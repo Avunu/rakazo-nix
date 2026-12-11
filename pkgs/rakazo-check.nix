@@ -18,6 +18,9 @@
   # starts bots from.
   computerRef,
   backupDir ? "/var/backups/rakazo",
+  # services.rakazo-nix.computers.provider. Docker, its image and the supervisor are only
+  # checked for "docker".
+  computerProvider ? "docker",
   # The Beeper bridge on loopback; empty means it's off and the check is skipped.
   beeperBridgeUrl ? "",
   beeperBridgeKeyFile ? "",
@@ -51,6 +54,7 @@ writeShellApplication {
     backup_dir=''${RAKAZO_CHECK_BACKUP_DIR-${backupDir}}
     bridge_url=''${RAKAZO_CHECK_BRIDGE_URL-${beeperBridgeUrl}}
     bridge_key=''${RAKAZO_CHECK_BRIDGE_KEY_FILE:-${beeperBridgeKeyFile}}
+    computers=''${RAKAZO_CHECK_COMPUTERS:-${computerProvider}}
     beeper_token=${beeperTokenFile}
     beeper_url=''${RAKAZO_CHECK_BEEPER_URL:-${beeperUrl}}
     start_beeper=${
@@ -64,7 +68,8 @@ writeShellApplication {
 
     # The services the module runs, as systemd units. The one-shot migration is
     # active once it has exited 0, and the others must be running.
-    units=(postgresql.service rakazo-migrate.service rakazo-api.service rakazo-worker.service rakazo-web.service rakazo-supervisor.service)
+    units=(postgresql.service rakazo-migrate.service rakazo-api.service rakazo-worker.service rakazo-web.service)
+    if [ "$computers" = docker ]; then units+=(rakazo-supervisor.service); fi
 
     ok() { printf 'ok    %-8s %s\n' "$1" "$2"; }
     warn() {
@@ -265,11 +270,11 @@ writeShellApplication {
         "remove any other autostart for Beeper (e.g. spawn-at-startup \"beeper\" in niri), quit Beeper, then as $desktop_user: 'systemctl --user reset-failed beeper-desktop && systemctl --user start beeper-desktop'"
     }
 
-    check_docker
+    if [ "$computers" = docker ]; then check_docker; fi
     check_secrets
     check_stack
     check_health
-    check_computer_image
+    if [ "$computers" = docker ]; then check_computer_image; fi
     check_backups
     check_beeper_desktop
     check_beeper
