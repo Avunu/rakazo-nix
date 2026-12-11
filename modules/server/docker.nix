@@ -28,7 +28,7 @@ let
   docker = config.virtualisation.docker.package;
   podman = config.virtualisation.podman;
 
-  inherit (rakazoNix.inputs.python-devops-nix.lib.nixos) hardening;
+  inherit (rakazoNix.inputs.devops-nix.lib.nixos) hardening;
 
   composeOnly = [ "RAKAZO_LOOPBACK_HOST" ];
   literals = lib.filterAttrs (

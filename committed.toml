@@ -4,7 +4,7 @@
 # pr-policy check refuses `!` and BREAKING CHANGE: a major release is a
 # deliberate `Release-As: <N>.0.0` footer.
 #
-# A scope is optional. This list is python-devops-nix's shared one, which
+# A scope is optional. This list is devops-nix's shared one, which
 # checks.shared-config wants in full, plus the parts of this repository.
 style = "conventional"
 allowed_types = [

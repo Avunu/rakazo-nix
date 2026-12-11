@@ -17,8 +17,8 @@
     # The dev shell (modules/devenv.nix) is a devenv module, as in frappe-nix and odoo-nix.
     devenv.url = "github:cachix/devenv";
     # The pnpm lock importer, as frappe-nix and odoo-nix take it.
-    python-devops-nix = {
-      url = "github:Avunu/python-devops-nix/release";
+    devops-nix = {
+      url = "github:Avunu/devops-nix/release";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
     };

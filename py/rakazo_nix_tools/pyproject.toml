@@ -1,5 +1,5 @@
 # rakazo-nix-tools: the console script `rakazo-nix`. The commit and pull request policy
-# is python-devops-nix's standards-core, which package.nix supplies from the flake input,
+# is devops-nix's standards-core, which package.nix supplies from the flake input,
 # so no commit of it is named here.
 [build-system]
 requires = ["flit_core >=3.4,<5"]

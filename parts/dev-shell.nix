@@ -16,9 +16,9 @@
           ps.uvicorn
         ]
         ++ [
-          (inputs.python-devops-nix.lib.standards.package {
+          (inputs.devops-nix.lib.standards.package {
             inherit pkgs;
-            rev = inputs.python-devops-nix.rev or null;
+            rev = inputs.devops-nix.rev or null;
           })
         ]
       );

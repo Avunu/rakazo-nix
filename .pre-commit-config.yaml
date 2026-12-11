@@ -2,7 +2,7 @@
 # by CI (`prek run --all-files`, the `lint` job). Every hook is a pinned upstream
 # repository, so nothing here needs nix or the dev shell, and Dependabot's
 # `pre-commit` ecosystem moves the revs (see .github/dependabot.yml). The hooks are
-# python-devops-nix's; checks.shared-config compares them.
+# devops-nix's; checks.shared-config compares them.
 #
 #   prek install              # once per clone
 #   prek run --all-files      # what CI runs

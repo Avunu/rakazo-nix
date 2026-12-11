@@ -106,7 +106,7 @@ timer runs it every minute beside the worker (it reads the heartbeat in the work
 
 ## Hardening
 
-Every unit the module defines uses python-devops-nix's `lib.nixos.hardening`: read-only
+Every unit the module defines uses devops-nix's `lib.nixos.hardening`: read-only
 file system but for its own paths, no capabilities, a syscall filter, private `/tmp` and
 devices, and the rest of its baseline. Node units use the `jit` profile and may open netlink
 sockets (`os.networkInterfaces`). Each value is a `mkDefault`, so

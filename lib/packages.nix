@@ -10,7 +10,7 @@ let
     self:
     {
       inherit (inputs) pnpm2nix;
-      nodeLib = inputs.python-devops-nix.lib.node;
+      nodeLib = inputs.devops-nix.lib.node;
       upstream = inputs.rakazo;
       carriedPatches = import ./patches.nix lib;
       inherit imageLock;
