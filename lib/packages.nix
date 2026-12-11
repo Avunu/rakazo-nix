@@ -12,6 +12,7 @@ let
       inherit (inputs) pnpm2nix;
       nodeLib = inputs.python-devops-nix.lib.node;
       upstream = inputs.rakazo;
+      carriedPatches = import ./patches.nix lib;
       inherit imageLock;
       # The bot computer image, by the name the supervisor starts bots from.
       computerRef = "${imageLock.images.computer.name}:${imageLock.images.computer.tag}";

@@ -17,6 +17,8 @@
   nodeLib,
   pnpm2nix,
   upstream,
+  # patches/*.patch, applied to the upstream source before the build.
+  carriedPatches,
   roots ? [
     "."
     "apps/api"
@@ -96,6 +98,7 @@ stdenv.mkDerivation {
   pname = "rakazo-server";
   version = upstream.shortRev or "unknown";
   inherit src;
+  patches = carriedPatches;
 
   nativeBuildInputs = [
     nodejs
