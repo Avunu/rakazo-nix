@@ -69,6 +69,8 @@ in
           inherit (inputs) nixpkgs;
           inherit (self) nixosModules;
           inherit system;
+          # The same value the modules get, for a test of lib.mkFlake or flakeModules.
+          rakazoNix = { inherit inputs self; };
         }
       );
       checks = lib.mapAttrs (_: path: testScope.callPackage path { }) (entries ../tests);
