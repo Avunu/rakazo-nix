@@ -29,7 +29,7 @@ runCommand "rakazo-check-test"
     serve() {
       local routes; routes=$(mktemp)
       echo "$2" >"$routes"
-      python3 ${./fake-server.py} "$1" "$routes" &
+      python3 ${./support/fake-server.py} "$1" "$routes" &
       servers+=($!)
       for _ in $(seq 50); do
         case $1 in
@@ -77,6 +77,13 @@ runCommand "rakazo-check-test"
       grep -Eq "^ok +$check " <<<"$output" || failed "all-ok: no ok line for $check"
     done
     [ "$(grep -c '^ok ' <<<"$output")" = 6 ] || failed "all-ok: expected six ok lines"
+
+    # Without the Docker provider there is no Docker or bot image to check.
+    code=0
+    output=$(RAKAZO_CHECK_COMPUTERS=none RAKAZO_DOCKER_SOCKET=$PWD/none.sock rakazo-check 2>&1) || code=$?
+    echo "--- no-docker (exit $code)"; echo "$output"
+    [ "$code" -eq 0 ] || failed "no-docker: expected success"
+    grep -Eq '^(ok|FAIL) +(docker|images)' <<<"$output" && failed "no-docker: Docker was checked"
 
     # What this host's socket served before the switch: Podman's compat API.
     expect podman fail '^FAIL +docker +.*Podman' \

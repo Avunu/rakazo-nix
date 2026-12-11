@@ -1,0 +1,2 @@
+# repeated_keys: python-devops-nix's setting, for dotted keys that each carry a comment.
+disabled = ["repeated_keys"]

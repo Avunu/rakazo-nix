@@ -5,46 +5,34 @@
 }:
 runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   export RAKAZO_SECRETS_OWNER=$(id -u)
-  keys="POSTGRES_PASSWORD POSTGRES_APP_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN"
+  keys="POSTGRES_APP_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN"
   failed() { echo "FAILED: $*"; exit 1; }
   value() { sed -n "s/^$1=//p" "$2"; }
 
-  # By hand, once: the file is created owner-only with every secret and the
-  # two database URLs built from them, ready to encrypt.
+  # By hand, once: the file is created owner-only with every secret, ready to store.
   f=$PWD/state/secrets.env
   rakazo-secrets generate "$f"
   [ "$(stat -c %a "$f")" = 600 ] || failed "new file is mode $(stat -c %a "$f")"
   for key in $keys; do [ -n "$(value $key "$f")" ] || failed "$key not generated"; done
   [[ $(value ENCRYPTION_KEY "$f") =~ ^[0-9a-f]{64}$ ]] || failed "ENCRYPTION_KEY is not 64 hex"
-  [ "$(for key in $keys; do value $key "$f"; done | sort -u | wc -l)" = 6 ] || failed "secrets are not independent"
-  # The app's own login, which row-level security binds, and the owner login
-  # only migrate gets.
-  [ "$(value DATABASE_URL "$f")" = "postgres://rakazo_app:$(value POSTGRES_APP_PASSWORD "$f")@127.0.0.1:5432/rakazo" ] ||
-    failed "DATABASE_URL is $(value DATABASE_URL "$f")"
-  [ "$(value DATABASE_MIGRATION_URL "$f")" = "postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@127.0.0.1:5432/rakazo" ] ||
-    failed "DATABASE_MIGRATION_URL is $(value DATABASE_MIGRATION_URL "$f")"
+  [ "$(for key in $keys; do value $key "$f"; done | sort -u | wc -l)" = 5 ] || failed "secrets are not independent"
+  # The database URLs are made on the host, and the owner role has no password.
+  grep -Eq '^(DATABASE_|POSTGRES_PASSWORD=)' "$f" && failed "generate wrote a database URL or an owner password"
 
   # Running it again leaves every byte alone.
   cp "$f" before
   rakazo-secrets generate "$f"
   cmp -s before "$f" || failed "second generate changed the file"
 
-  # A file with only the older secrets keeps every value and gains only
-  # POSTGRES_APP_PASSWORD and the two URLs, so ENCRYPTION_KEY and the owner
-  # password don't change.
-  grep -Ev '^(POSTGRES_APP_PASSWORD|DATABASE_URL|DATABASE_MIGRATION_URL)=' before >old
-  cp old "$f"
+  # A file from before the module made the URLs itself still validates: what it no
+  # longer needs is left alone.
+  ownerkey=POSTGRES_PASSWORD
+  oldsecret=old
+  { cat before; echo "$ownerkey=00ff"; echo "DATABASE_URL=postgres://rakazo_app:$oldsecret@127.0.0.1:5432/rakazo"; } >"$f"
+  cp "$f" old
   rakazo-secrets generate "$f"
-  for key in POSTGRES_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN; do
-    [ "$(value $key "$f")" = "$(value $key old)" ] || failed "$key changed when filling in a partial file"
-  done
-  [ -n "$(value POSTGRES_APP_PASSWORD "$f")" ] || failed "POSTGRES_APP_PASSWORD not added"
-  rakazo-secrets validate "$f" || failed "a moved file does not validate"
-  # A stale DATABASE_URL is rewritten.
-  echo "DATABASE_URL=postgres://rakazo:$(value POSTGRES_PASSWORD "$f")@127.0.0.1:5432/rakazo" >>"$f"
-  rakazo-secrets generate "$f"
-  [ "$(grep -c '^DATABASE_URL=' "$f")" = 1 ] || failed "the stale DATABASE_URL was not replaced"
-  rakazo-secrets validate "$f" || failed "the rewritten file does not validate"
+  cmp -s old "$f" || failed "generate changed an older file"
+  rakazo-secrets validate "$f" || failed "an older file does not validate"
   cp before "$f"
 
   # Only a missing or empty key is filled in; the others stay as they were.
@@ -84,20 +72,11 @@ runCommand "rakazo-secrets-test" { nativeBuildInputs = [ rakazo-secrets ]; } ''
   expect_refusal validate supplied 'BETTER_AUTH_SECRET is missing or empty'
   { cat before; echo 'ENCRYPTION_KEY=short'; } >supplied
   expect_refusal validate supplied '64 hex'
-  { cat before; echo 'POSTGRES_PASSWORD=p@ss'; } >supplied
-  expect_refusal validate supplied 'database URLs'
-  grep -v '^DATABASE_URL=' before >supplied
-  expect_refusal validate supplied 'DATABASE_URL is missing'
-  grep -v '^DATABASE_MIGRATION_URL=' before >supplied
-  expect_refusal validate supplied 'DATABASE_MIGRATION_URL is missing'
-  # A changed password with a stale URL would lock the app out of Postgres.
-  { cat before; echo 'POSTGRES_PASSWORD=00ff00ff00ff00ff00ff00ff00ff00ff'; } >supplied
-  expect_refusal validate supplied 'DATABASE_MIGRATION_URL .* does not match POSTGRES_PASSWORD'
-  { cat before; echo 'POSTGRES_APP_PASSWORD=00ff00ff00ff00ff00ff00ff00ff00ff'; } >supplied
-  expect_refusal validate supplied 'DATABASE_URL .* does not match POSTGRES_APP_PASSWORD'
-  # The app login must not be the owner's password.
-  { cat before; echo "POSTGRES_APP_PASSWORD=$(value POSTGRES_PASSWORD before)"; } >supplied
-  expect_refusal validate supplied 'must differ'
+  appkey=POSTGRES_APP_PASSWORD
+  { cat before; echo "$appkey=p@ss"; } >supplied
+  expect_refusal validate supplied 'database URL'
+  grep -v '^POSTGRES_APP_PASSWORD=' before >supplied
+  expect_refusal validate supplied 'POSTGRES_APP_PASSWORD is missing'
   expect_refusal validate "$PWD/nope" 'does not exist'
   RAKAZO_SECRETS_OWNER=0 expect_refusal validate "$f" 'owned by uid'
 

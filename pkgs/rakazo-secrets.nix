@@ -1,4 +1,5 @@
 {
+  lib,
   writeShellApplication,
   coreutils,
   gnugrep,
@@ -16,16 +17,16 @@ writeShellApplication {
   text = ''
     # rakazo-secrets generate|validate <file>
     #   generate: a tool you run by hand, once. Adds each missing secret,
-    #     never touching one that is set, then (re)writes the two database
-    #     URLs built from the passwords, then validates. Encrypt the result
-    #     with agenix; the module never generates anything itself.
+    #     never touching one that is set, then validates. Store the result the
+    #     way you keep secrets (agenix, sops-nix, a file on the host); the
+    #     module never generates anything itself.
     #   validate: only checks, and changes nothing. The module runs it before
     #     the services start, and rakazo-check runs it too.
     # Any problem exits non-zero with one line on stderr, so the service fails closed.
     mode=''${1:?usage: rakazo-secrets generate|validate <file>}
     file=''${2:?usage: rakazo-secrets generate|validate <file>}
     # On the host the decrypted file is root's. generate is run by hand on a
-    # copy you then encrypt, so there it belongs to whoever runs it. Tests
+    # copy you then store, so there it belongs to whoever runs it. Tests
     # run unprivileged, so they point this at their own uid.
     if [ "$mode" = generate ]; then
       owner=''${RAKAZO_SECRETS_OWNER:-$(id -u)}
@@ -33,7 +34,7 @@ writeShellApplication {
       owner=''${RAKAZO_SECRETS_OWNER:-0}
     fi
 
-    required=(POSTGRES_PASSWORD POSTGRES_APP_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN)
+    required=(POSTGRES_APP_PASSWORD BETTER_AUTH_SECRET ENCRYPTION_KEY SCREEN_PROXY_SECRET SANDBOX_SUPERVISOR_TOKEN)
 
     die() {
       echo "rakazo-secrets: $*" >&2
@@ -44,17 +45,6 @@ writeShellApplication {
     value() {
       sed -n "s/^$1=//p" "$file" | tail -n 1 | sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/"
     }
-
-    # The two logins built from the passwords. The app connects as rakazo_app,
-    # which row-level security binds; only the migration gets the owner login.
-    # The database is this machine's own PostgreSQL, on loopback.
-    url_of() {
-      case $1 in
-        DATABASE_URL) printf 'postgres://rakazo_app:%s@127.0.0.1:5432/rakazo' "$(value POSTGRES_APP_PASSWORD)" ;;
-        DATABASE_MIGRATION_URL) printf 'postgres://rakazo:%s@127.0.0.1:5432/rakazo' "$(value POSTGRES_PASSWORD)" ;;
-      esac
-    }
-    urls=(DATABASE_URL DATABASE_MIGRATION_URL)
 
     check_permissions() {
       local uid perms
@@ -67,8 +57,8 @@ writeShellApplication {
 
     generate() {
       case $1 in
-        # Hex is URL-safe, so it survives interpolation into the URLs.
-        POSTGRES_PASSWORD | POSTGRES_APP_PASSWORD) openssl rand -hex 16 ;;
+        # Hex is URL-safe, so it survives interpolation into the database URL.
+        POSTGRES_APP_PASSWORD) openssl rand -hex 16 ;;
         *) openssl rand -hex 32 ;;
       esac
     }
@@ -96,36 +86,19 @@ writeShellApplication {
         for key in "''${required[@]}"; do
           add "$key" "$(generate "$key")"
         done
-        # The URLs are derived, not secrets: rewrite them so they always
-        # match the passwords.
-        for key in "''${urls[@]}"; do
-          want="$key=$(url_of "$key")"
-          if [ "$(grep -c "^$key=" "$file")" != 1 ] || ! grep -qxF "$want" "$file"; then
-            sed -i "/^$key=/d" "$file"
-            printf '%s\n' "$want" >>"$file"
-            echo "rakazo-secrets: wrote $key to $file"
-          fi
-        done
         ;;
       validate) ;;
       *) die "unknown mode '$mode'; use generate or validate" ;;
     esac
 
     check_permissions
-    for key in "''${required[@]}" "''${urls[@]}"; do
+    for key in "''${required[@]}"; do
       [ -n "$(value "$key")" ] || die "$key is missing or empty in $file"
     done
     [[ $(value ENCRYPTION_KEY) =~ ^[0-9a-fA-F]{64}$ ]] ||
       die "ENCRYPTION_KEY in $file must be 64 hex characters"
-    for key in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD; do
-      [[ $(value "$key") =~ ^[A-Za-z0-9._~-]+$ ]] ||
-        die "$key in $file has characters that break the database URLs; use hex"
-    done
-    [ "$(value POSTGRES_APP_PASSWORD)" != "$(value POSTGRES_PASSWORD)" ] ||
-      die "POSTGRES_APP_PASSWORD in $file must differ from POSTGRES_PASSWORD"
-    [ "$(value DATABASE_URL)" = "$(url_of DATABASE_URL)" ] ||
-      die "DATABASE_URL in $file does not match POSTGRES_APP_PASSWORD; it must be postgres://rakazo_app:<POSTGRES_APP_PASSWORD>@127.0.0.1:5432/rakazo"
-    [ "$(value DATABASE_MIGRATION_URL)" = "$(url_of DATABASE_MIGRATION_URL)" ] ||
-      die "DATABASE_MIGRATION_URL in $file does not match POSTGRES_PASSWORD; it must be postgres://rakazo:<POSTGRES_PASSWORD>@127.0.0.1:5432/rakazo"
+    [[ $(value POSTGRES_APP_PASSWORD) =~ ^[A-Za-z0-9._~-]+$ ]] ||
+      die "POSTGRES_APP_PASSWORD in $file has characters that break the database URL; use hex"
   '';
+  meta.license = lib.licenses.mit;
 }

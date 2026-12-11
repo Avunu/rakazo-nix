@@ -1,0 +1,25 @@
+name: Docs
+
+# Checks the documentation on every pull request that touches it, exactly as the one site
+# (https://docs.avunu.net/rakazo-nix/) will build it, with the shared workflow of
+# Avunu/site-docs, pinned to a commit. The token is read-only and nothing can publish.
+# The project has to be in that repository's projects.json first.
+on:
+  pull_request:
+    paths:
+      - docs/**
+      - .github/workflows/docs.yml
+
+permissions: {}
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    permissions:
+      contents: read # checkout
+    uses: Avunu/site-docs/.github/workflows/check-docs.yml@d3a5f272bccb8342614dc8894731ddd09948fb26 # v0.4.2
+    with:
+      path: rakazo-nix

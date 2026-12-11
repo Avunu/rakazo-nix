@@ -7,8 +7,8 @@
   dockerTools,
   busybox,
   callPackage,
-  rakazoModule,
-  standin ? callPackage ./standin-image.nix { },
+  nixosModules,
+  standin ? callPackage ./support/standin-image.nix { },
 }:
 let
   probe = dockerTools.buildImage {
@@ -32,10 +32,10 @@ testers.runNixOSTest {
     { lib, nodes, ... }:
     {
       imports = [
-        rakazoModule
-        ./test-secrets.nix
+        nixosModules.server
+        ./support/test-secrets.nix
       ];
-      services.rakazo = {
+      services.rakazo-nix = {
         enable = true;
         # The stack never starts here, so a tiny stand-in keeps the image
         # option valid without pulling the real multi-GB image.

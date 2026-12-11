@@ -28,7 +28,7 @@ def title_of(transcript):
         with transcript.open() as f:
             for _, line in zip(range(12), f):
                 if line.startswith("title: "):
-                    return json.loads(line[len("title: "):])
+                    return json.loads(line[len("title: ") :])
     except (OSError, ValueError):
         pass
     return transcript.stem
@@ -58,10 +58,16 @@ class Notifier:
         for p in (self.base / "transcripts").glob("*.md"):
             if not p.name.startswith("."):
                 items.add(f"transcripts/{p.name}")
-        for p in (self.base / "failed").iterdir() if (self.base / "failed").is_dir() else []:
-            if p.is_file() and not p.name.startswith(".") and p.suffix != ".log":
-                if p.with_name(p.name + ".log").exists():
-                    items.add(f"failed/{p.name}")
+        for p in (
+            (self.base / "failed").iterdir() if (self.base / "failed").is_dir() else []
+        ):
+            if (
+                p.is_file()
+                and not p.name.startswith(".")
+                and p.suffix != ".log"
+                and p.with_name(p.name + ".log").exists()
+            ):
+                items.add(f"failed/{p.name}")
         return items
 
     def load(self):
@@ -81,7 +87,9 @@ class Notifier:
         cmd = [self.notify_send, "--app-name", APP, "--wait"]
         cmd += [f"--action={key}={label}" for key, label in actions]
         try:
-            proc = subprocess.run(cmd + [summary, body], capture_output=True, text=True)
+            proc = subprocess.run(
+                cmd + [summary, body], capture_output=True, text=True, check=False
+            )
         except OSError:
             return ""
         return proc.stdout.strip()
@@ -115,7 +123,11 @@ class Notifier:
 
     def announce(self, item):
         path = self.base / item
-        handler = self.transcript_ready if item.startswith("transcripts/") else self.recording_failed
+        handler = (
+            self.transcript_ready
+            if item.startswith("transcripts/")
+            else self.recording_failed
+        )
         # Each notification waits for a click, so each gets its own thread.
         t = threading.Thread(target=handler, args=(path,), daemon=True)
         t.start()
@@ -140,8 +152,11 @@ def main():
     parser.add_argument("--notify-send", default="notify-send")
     parser.add_argument("--open", default="xdg-open")
     parser.add_argument("--interval", type=float, default=3.0)
-    parser.add_argument("--once", action="store_true",
-                        help="scan once, wait for every notification, and exit (for tests)")
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="scan once, wait for every notification, and exit (for tests)",
+    )
     args = parser.parse_args()
 
     notifier = Notifier(args)

@@ -1,0 +1,50 @@
+name: upstream-update
+
+# Moves the pinned upstream Rakazo to its newest release with published images, by
+# `rakazo-update`, and opens a pull request for a person to merge (upstream's database
+# migrations are one-way, so nothing merges it by itself). A release whose Compose file
+# no longer matches lib/manifest.nix is refused, and this run fails with the difference.
+
+on:
+  schedule:
+    - cron: "20 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 120
+    permissions:
+      contents: write # the branch
+      pull-requests: write # the pull request
+      actions: write # gh workflow run: a GITHUB_TOKEN push raises no event
+    steps:
+      # A self-hosted runner reuses $RUNNER_TEMP and the workspace, and an interrupted job
+      # leaves read-only files there (copies out of the Nix store) that the runner's cleanup
+      # and checkout cannot remove: clear $RUNNER_TEMP, keeping the runner's _* files, and
+      # make the workspace writable for checkout to clean.
+      - if: runner.environment != 'github-hosted'
+        name: Clear what an earlier job left in the runner's temp dir and workspace
+        working-directory: ${{ runner.temp }}
+        run: |
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' ! -type l -exec chmod -R u+w {} +
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
+          if [ -d "$GITHUB_WORKSPACE" ]; then
+            find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+w {} +
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # zizmor: ignore[artipacked] the script pushes
+
+      - name: Update the pin and open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/upstream-update.sh

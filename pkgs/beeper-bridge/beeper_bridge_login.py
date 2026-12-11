@@ -20,22 +20,27 @@ import urllib.parse
 from pathlib import Path
 
 import httpx
-
 from beeper_bridge import TokenError, check_token_is_read_only
 
 
 def _pkce() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(64)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
     return verifier, challenge
 
 
-def _wait_for_code(state: str) -> tuple[http.server.HTTPServer, dict[str, str], threading.Event]:
+def _wait_for_code(
+    state: str,
+) -> tuple[http.server.HTTPServer, dict[str, str], threading.Event]:
     result: dict[str, str] = {}
     done = threading.Event()
 
     class Callback(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
             if query.get("state") != state:
                 self.send_error(400, "state mismatch")
@@ -44,7 +49,9 @@ def _wait_for_code(state: str) -> tuple[http.server.HTTPServer, dict[str, str], 
             self.send_response(200)
             self.send_header("content-type", "text/plain; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"Done. You can close this tab and go back to the terminal.\n")
+            self.wfile.write(
+                b"Done. You can close this tab and go back to the terminal.\n"
+            )
             done.set()
 
         def log_message(self, *args: object) -> None:
@@ -64,7 +71,9 @@ def main() -> None:
 
     meta = http.get(f"{base}/.well-known/oauth-authorization-server").json()
     if "read" not in meta.get("scopes_supported", []):
-        sys.exit(f"beeper-bridge-login: Beeper doesn't offer a 'read' scope (it offers {meta.get('scopes_supported')})")
+        sys.exit(
+            f"beeper-bridge-login: Beeper doesn't offer a 'read' scope (it offers {meta.get('scopes_supported')})"
+        )
 
     state = secrets.token_urlsafe(24)
     server, result, done = _wait_for_code(state)
@@ -85,25 +94,33 @@ def main() -> None:
     client_id = client.json()["client_id"]
 
     verifier, challenge = _pkce()
-    url = meta["authorization_endpoint"] + "?" + urllib.parse.urlencode(
-        {
-            "response_type": "code",
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "scope": "read",
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
+    url = (
+        meta["authorization_endpoint"]
+        + "?"
+        + urllib.parse.urlencode(
+            {
+                "response_type": "code",
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "scope": "read",
+                "state": state,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+        )
     )
-    print("Open this link in a browser on this computer and approve read-only access:\n")
+    print(
+        "Open this link in a browser on this computer and approve read-only access:\n"
+    )
     print(f"  {url}\n")
     print("Waiting for approval (5 minutes)...")
     if not done.wait(timeout=300):
         sys.exit("beeper-bridge-login: timed out waiting for approval")
     server.shutdown()
     if "code" not in result:
-        sys.exit(f"beeper-bridge-login: approval failed: {result.get('error_description') or result.get('error')}")
+        sys.exit(
+            f"beeper-bridge-login: approval failed: {result.get('error_description') or result.get('error')}"
+        )
 
     token = http.post(
         meta["token_endpoint"],
@@ -132,7 +149,9 @@ def main() -> None:
     os.replace(tmp, out)
     print(f"Saved a token with scope {scope!r} to {out}.")
     if grant.get("expires_in"):
-        print(f"Note: Beeper says it expires in {grant['expires_in']} seconds; run this again before then.")
+        print(
+            f"Note: Beeper says it expires in {grant['expires_in']} seconds; run this again before then."
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+# The upstream checkout and its git worktrees are repositories of their own.
+/rakazo/
+/worktrees/
+
+.devenv/
+.direnv/
+result
+result-*

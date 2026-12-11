@@ -6,7 +6,7 @@ author = "rakazo"
 license = "MIT"
 tags = ["bar", "audio", "utility"]
 icon = "microphone"
-description = "One-click meeting recording with a live timer, for rakazo-nixos services.meetings."
+description = "One-click meeting recording with a live timer, for services.rakazo-nix.meetings."
 
 [[widget]]
 id = "recorder"

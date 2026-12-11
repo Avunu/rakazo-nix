@@ -29,8 +29,19 @@ import time
 from pathlib import Path
 
 MEDIA = {
-    ".aac", ".flac", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".oga",
-    ".ogg", ".opus", ".wav", ".webm", ".wma",
+    ".aac",
+    ".flac",
+    ".m4a",
+    ".mkv",
+    ".mov",
+    ".mp3",
+    ".mp4",
+    ".oga",
+    ".ogg",
+    ".opus",
+    ".wav",
+    ".webm",
+    ".wma",
 }
 
 
@@ -123,21 +134,29 @@ def transcribe(path, args, env, dirs):
     recorded = datetime.datetime.fromtimestamp(path.stat().st_mtime).astimezone()
     with tempfile.TemporaryDirectory() as out:
         cmd = [
-            args.whisperx, str(path),
-            "--model", args.model,
-            "--device", "cpu",
-            "--compute_type", "int8",
-            "--output_format", "json",
-            "--output_dir", out,
+            args.whisperx,
+            str(path),
+            "--model",
+            args.model,
+            "--device",
+            "cpu",
+            "--compute_type",
+            "int8",
+            "--output_format",
+            "json",
+            "--output_dir",
+            out,
         ]
         if args.language:
             cmd += ["--language", args.language]
         if "HF_TOKEN" in env:
             cmd.append("--diarize")
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
         result_file = Path(out) / f"{path.stem}.json"
         if proc.returncode != 0 or not result_file.exists():
-            raise RuntimeError(f"whisperx exited {proc.returncode}\n{proc.stdout}\n{proc.stderr}")
+            raise RuntimeError(
+                f"whisperx exited {proc.returncode}\n{proc.stdout}\n{proc.stderr}"
+            )
         try:
             result = json.loads(result_file.read_text())
         except json.JSONDecodeError as e:
@@ -145,7 +164,11 @@ def transcribe(path, args, env, dirs):
 
     title = re.sub(r"[_-]+", " ", path.stem).strip() or "Recording"
     audio = free_path(dirs["audio"], path.stem, path.suffix)
-    transcript = free_path(dirs["transcripts"], f"{recorded.date().isoformat()}-{slugify(path.stem)}", ".md")
+    transcript = free_path(
+        dirs["transcripts"],
+        f"{recorded.date().isoformat()}-{slugify(path.stem)}",
+        ".md",
+    )
     text = render(result, title, recorded, f"audio/{audio.name}")
     # Written whole then renamed, so readers never see half a transcript, and
     # before the recording moves, so a failed write leaves it to retry.
@@ -163,11 +186,18 @@ def main():
     parser.add_argument("--model", default="small")
     parser.add_argument("--language", default=None)
     parser.add_argument("--hf-token-file", type=Path, default=None)
-    parser.add_argument("--settle", type=float, default=30.0,
-                        help="seconds a file must sit unchanged before it's transcribed")
+    parser.add_argument(
+        "--settle",
+        type=float,
+        default=30.0,
+        help="seconds a file must sit unchanged before it's transcribed",
+    )
     args = parser.parse_args()
 
-    dirs = {name: args.base_dir / name for name in ("inbox", "audio", "transcripts", "failed")}
+    dirs = {
+        name: args.base_dir / name
+        for name in ("inbox", "audio", "transcripts", "failed")
+    }
     for d in dirs.values():
         d.mkdir(parents=True, exist_ok=True)
 
@@ -181,20 +211,26 @@ def main():
     ok = True
     stuck = set()  # files that failed and couldn't even be moved to failed/
     while True:
-        pending = sorted(p for p in dirs["inbox"].iterdir()
-                         if p.is_file() and not p.name.startswith(".") and p not in stuck)
+        pending = sorted(
+            p
+            for p in dirs["inbox"].iterdir()
+            if p.is_file() and not p.name.startswith(".") and p not in stuck
+        )
         if not pending:
             break
         for path in pending:
             try:
                 transcribe(path, args, env, dirs)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one bad file must not stop the batch
                 ok = False
                 try:
                     fail(path, dirs["failed"], f"{e}\n")
                 except OSError as move_error:
                     # Gone (deleted mid-run) or unmovable: leave it, don't spin.
-                    print(f"failed: {path.name}: {e}; and couldn't file it: {move_error}", file=sys.stderr)
+                    print(
+                        f"failed: {path.name}: {e}; and couldn't file it: {move_error}",
+                        file=sys.stderr,
+                    )
                     stuck.add(path)
     sys.exit(0 if ok else 1)
 

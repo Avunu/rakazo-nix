@@ -1,0 +1,55 @@
+name: Dependabot auto-merge
+
+# Dependabot pull requests, through python-devops-nix's reusable workflows. The nix and
+# pre-commit ones auto-merge; GitHub merges once every *required* check passes, so a bump
+# that breaks something stays open. The github-actions ones are reviewed by a person
+# (exclude-ecosystems): the actions run in jobs that can write to this repository and
+# that hold the organisation App's key. The upstream Rakazo pin is not Dependabot's at
+# all (.github/dependabot.yml, upstream-update.yml).
+#
+# With the App (the variable AVUNU_CI_APP_ID and the secret AVUNU_CI_PRIVATE_KEY) a merge
+# raises a push that starts the `main` workflows; without it, GITHUB_TOKEN.
+#
+# Requires (one-time, in repo settings): "Allow auto-merge", and a ruleset on `main` that
+# requires `lint`, `flake` and `pr-policy`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    # The PR's author, not github.actor (which a re-run by a person changes).
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      contents: write # gh pr merge --auto
+      pull-requests: write # gh pr merge --auto
+    uses: Avunu/python-devops-nix/.github/workflows/dependabot-auto-merge.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+    with:
+      exclude-ecosystems: github_actions
+      review-dependencies: >-
+        actions/create-github-app-token actions/checkout actions/download-artifact
+        actions/upload-artifact dependabot/fetch-metadata googleapis/release-please-action
+        DeterminateSystems/nix-installer-action DeterminateSystems/magic-nix-cache-action
+    # A Dependabot run sees only Dependabot secrets: the App's ID may be one too.
+    secrets:
+      APP_ID: ${{ vars.AVUNU_CI_APP_ID || secrets.AVUNU_CI_APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.AVUNU_CI_PRIVATE_KEY }}
+
+  update-branches:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write # update-branch without the App
+      pull-requests: write # update-branch
+      actions: write # without the App, dispatch the required checks on the new head
+    uses: Avunu/python-devops-nix/.github/workflows/dependabot-update-branches.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+    with:
+      dispatch: check.yml pr-policy.yml
+    secrets:
+      APP_ID: ${{ vars.AVUNU_CI_APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.AVUNU_CI_PRIVATE_KEY }}

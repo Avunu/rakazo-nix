@@ -5,7 +5,7 @@
 {
   testers,
   writeShellScriptBin,
-  meetingsModule,
+  nixosModules,
 }:
 let
   # Stands in for whisperx: records whether it got the token and whether it
@@ -30,7 +30,7 @@ in
 testers.runNixOSTest {
   name = "meetings-service";
   nodes.machine = {
-    imports = [ meetingsModule ];
+    imports = [ nixosModules.desktop ];
     users.users.alice = {
       isNormalUser = true;
     };
@@ -38,7 +38,7 @@ testers.runNixOSTest {
       text = "hf_secret";
       mode = "0400";
     };
-    services.meetings = {
+    services.rakazo-nix.meetings = {
       enable = true;
       user = "alice";
       whisperx = fakeWhisperx;

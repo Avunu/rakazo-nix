@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rakazo-nix <rakazo-nix@example.com>
+Date: Fri, 11 Dec 2026 12:20:28 -0500
+Subject: [PATCH 2/2] feat(incus): mount the server's home into the computer
+
+An Incus computer saves its home by copying regular files out over exec. Symbolic
+links, empty folders and permissions are lost, .venv and node_modules are left
+out, and one file over the transfer limit makes every save fail.
+
+INCUS_SANDBOX_HOME_MOUNT=true bind-mounts the server's copy of the home at
+/home/rakazo instead, as Docker computers do. The provider then reports the home
+as mounted (hasMountedHome, persistentHome, as the Kubernetes provider does), so
+nothing is imported or exported. Unset or any other value, instances are created
+as before.
+
+- Incus must see DATA_DIR/homes at the same path as the API and worker.
+- The API, worker and Incus must agree that uid and gid 1000, the computer
+  image's user, own the homes. The instance maps host 1000 to its own 1000 with
+  raw.idmap: Incus refuses the disk device's "shift" in a project that restricts
+  disk source paths.
+- A restricted project needs restricted.devices.disk=allow,
+  restricted.devices.disk.paths=<DATA_DIR>/homes, restricted.idmap.uid=1000 and
+  restricted.idmap.gid=1000. The Incus host needs 1000 in root's /etc/subuid and
+  /etc/subgid.
+- Whether a home is mounted is asked of each instance, so changing the setting
+  while computers run neither drops nor overwrites files.
+- Workspace save limits no longer bound a mounted home. Put a quota on DATA_DIR.
+- Meant for the local filesystem home store. With an object-backed store the
+  server still copies, as for a mounted Kubernetes home.
+---
+ .env.example                                  |   6 +
+ .../computers/computer-provider-descriptor.ts |   1 +
+ .../sandbox/sandbox-kind-capabilities.test.ts |   2 +-
+ .../computer/incus/incus-computer.ts          |   5 +-
+ .../computer/incus/incus-home-mount.test.ts   | 141 ++++++++++++++++++
+ .../incus/incus-sandbox.test-support.ts       |   2 +
+ .../providers/computer/incus/incus-sandbox.ts |  68 ++++++++-
+ 7 files changed, 219 insertions(+), 6 deletions(-)
+ create mode 100644 packages/adapters/src/providers/computer/incus/incus-home-mount.test.ts
+
+diff --git a/.env.example b/.env.example
+index a64222f..3eaf875 100644
+--- a/.env.example
++++ b/.env.example
+@@ -254,6 +254,12 @@ INCUS_SANDBOX_COMPUTER_IMAGE=
+ INCUS_SANDBOX_CPU_LIMIT=
+ INCUS_SANDBOX_MEMORY_LIMIT=
+ INCUS_SANDBOX_PROCESS_LIMIT=
++# "true" mounts the server's copy of each bot home into its instance instead of copying files in
++# and out. Incus must see DATA_DIR/homes at the same path as the API and worker, which must run as
++# uid and gid 1000. A restricted project needs restricted.devices.disk=allow,
++# restricted.devices.disk.paths=<DATA_DIR>/homes, restricted.idmap.uid=1000 and
++# restricted.idmap.gid=1000, and root needs 1000 in /etc/subuid and /etc/subgid.
++INCUS_SANDBOX_HOME_MOUNT=
+ # exe.dev VMs (SANDBOX_PROVIDER=exe); see docs/self-host-sandbox-providers.md#exe.
+ # An exe.dev API token, or an SSH private key on the account (may be one line or use \n
+ # escapes), best one limited to a tag. Keep it on the API and worker only.
+diff --git a/packages/adapters/src/computers/computer-provider-descriptor.ts b/packages/adapters/src/computers/computer-provider-descriptor.ts
+index 0c1c6b4..9063754 100644
+--- a/packages/adapters/src/computers/computer-provider-descriptor.ts
++++ b/packages/adapters/src/computers/computer-provider-descriptor.ts
+@@ -59,6 +59,7 @@ export interface SandboxProviderOptions {
+   incusCpuLimit?: string;
+   incusMemoryLimit?: string;
+   incusProcessLimit?: string;
++  incusHomeMount?: string;
+   exeKey?: string;
+   exeTag?: string;
+   exeComputerImage?: string;
+diff --git a/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts b/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
+index 1604cbb..13a6713 100644
+--- a/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
++++ b/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
+@@ -41,7 +41,7 @@ const EXPECTED: Record<KnownSandboxKind, Row> = {
+   railway: [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
+   digitalocean: [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
+   kubernetes: [true, true, false, false, DEFAULT_SCREEN, "optional", true, false],
+-  incus: [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
++  incus: [true, true, false, false, DEFAULT_SCREEN, "optional", true, false],
+   exe: [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
+   "local-vm": [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
+   wuying: [false, false, true, false, DEFAULT_SCREEN, "never", false, true],
+diff --git a/packages/adapters/src/providers/computer/incus/incus-computer.ts b/packages/adapters/src/providers/computer/incus/incus-computer.ts
+index 71bb1b8..0fca3d4 100644
+--- a/packages/adapters/src/providers/computer/incus/incus-computer.ts
++++ b/packages/adapters/src/providers/computer/incus/incus-computer.ts
+@@ -9,7 +9,8 @@ export const incusComputer: ComputerProviderDefinition = {
+     nativeShell: false,
+     runsOnUserMachine: false,
+     screen: DEFAULT_COMPUTER_SCREEN,
+-    serverHomeMount: "never",
++    // Mounted only with INCUS_SANDBOX_HOME_MOUNT; the provider answers per instance.
++    serverHomeMount: "optional",
+     serverOwnsStoredTeamHome: true,
+     storedHomeIsBackup: false,
+   },
+@@ -23,6 +24,7 @@ export const incusComputer: ComputerProviderDefinition = {
+     incusCpuLimit: { name: "INCUS_SANDBOX_CPU_LIMIT" },
+     incusMemoryLimit: { name: "INCUS_SANDBOX_MEMORY_LIMIT" },
+     incusProcessLimit: { name: "INCUS_SANDBOX_PROCESS_LIMIT" },
++    incusHomeMount: { name: "INCUS_SANDBOX_HOME_MOUNT" },
+   },
+   async create(opts) {
+     const { IncusSandboxProvider } = await import("./incus-sandbox.js");
+@@ -36,6 +38,7 @@ export const incusComputer: ComputerProviderDefinition = {
+       cpuLimit: opts.incusCpuLimit,
+       memoryLimit: opts.incusMemoryLimit,
+       processLimit: opts.incusProcessLimit,
++      homeMount: opts.incusHomeMount === "true",
+       unreferencedMachines: opts.unreferencedMachines,
+     });
+   },
+diff --git a/packages/adapters/src/providers/computer/incus/incus-home-mount.test.ts b/packages/adapters/src/providers/computer/incus/incus-home-mount.test.ts
+new file mode 100644
+index 0000000..5e4f453
+--- /dev/null
++++ b/packages/adapters/src/providers/computer/incus/incus-home-mount.test.ts
+@@ -0,0 +1,141 @@
++import { mkdtemp, rm } from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++  checkpointComputerWorkspace,
++  restoreComputerWorkspace,
++} from "../../../computers/computer-workspace.js";
++import { sandboxKindCapabilities } from "../../../computers/sandbox/sandbox-kind-capabilities.js";
++import { LocalAgentHomeStore } from "../../../storage/home.js";
++import { incusComputer } from "./incus-computer.js";
++import { FakeIncus, providerFor, running } from "./incus-sandbox.test-support.js";
++
++const context: AdapterContext = {
++  operationId: "operation",
++  traceId: "trace",
++  spaceId: "space",
++  userId: "user",
++  signal: new AbortController().signal,
++};
++const HOME = "/var/lib/rakazo/homes/bot-a";
++const created = (fake: FakeIncus) =>
++  fake.requests.find((entry) => entry.method === "POST" && entry.path.startsWith("/1.0/instances?"))
++    ?.body as { config: Record<string, string>; devices?: unknown };
++
++const roots: string[] = [];
++afterEach(async () => {
++  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
++});
++
++async function start(homeMount: boolean) {
++  const fake = new FakeIncus();
++  const provider = providerFor(fake, { homeMount });
++  vi.spyOn(
++    provider as unknown as { screenGatewayUp: () => Promise<boolean> },
++    "screenGatewayUp",
++  ).mockResolvedValue(true);
++  const computer = await provider.provision({ botId: "bot-a", homePath: HOME }, context);
++  return { fake, provider, computer };
++}
++
++describe("Incus home mount", () => {
++  it("is off by default and leaves the instance as it was", async () => {
++    const { fake, provider, computer } = await start(false);
++
++    expect(created(fake)).not.toHaveProperty("devices");
++    expect(created(fake).config).not.toHaveProperty("raw.idmap");
++    expect(provider.describe().capabilities.persistentHome).toBe(false);
++    await expect(provider.keepsHome(computer)).resolves.toBe(false);
++    await expect(provider.hasMountedHome(computer, context)).resolves.toBe(false);
++  });
++
++  it("mounts the server's home at the computer's home, mapped to the image's user", async () => {
++    const { fake, provider, computer } = await start(true);
++
++    expect(created(fake).devices).toEqual({
++      "rakazo-home": { type: "disk", source: HOME, path: "/home/rakazo" },
++    });
++    expect(created(fake).config).toMatchObject({
++      "raw.idmap": "both 1000 1000",
++      "security.idmap.isolated": "true",
++      "security.privileged": "false",
++    });
++    expect(provider.describe().capabilities.persistentHome).toBe(true);
++    await expect(provider.keepsHome(computer)).resolves.toBe(true);
++    await expect(provider.hasMountedHome(computer, context)).resolves.toBe(true);
++  });
++
++  it("refuses a relative home path", async () => {
++    const provider = providerFor(new FakeIncus(), { homeMount: true });
++    await expect(
++      provider.provision({ botId: "bot-a", homePath: "data/homes/bot-a" }, context),
++    ).rejects.toThrow("absolute path");
++  });
++
++  it("answers per instance, whatever the setting says now", async () => {
++    const fake = new FakeIncus();
++    const mounted = {
++      ...running(),
++      devices: { "rakazo-home": { type: "disk", source: HOME, path: "/home/rakazo" } },
++    };
++    fake.instances.set("mounted", mounted);
++    fake.instances.set("plain", running());
++    fake.instances.set("other", { ...mounted, config: { "user.rakazo-bot-id": "bot-b" } });
++    const ref = (id: string): ComputerRef => ({
++      id,
++      botId: "bot-a",
++      kind: "incus",
++      providerRef: id,
++    });
++    const off = providerFor(fake);
++    const on = providerFor(fake, { homeMount: true });
++
++    // Started with the setting on, then the setting turned off: still never exported over.
++    await expect(off.hasMountedHome(ref("mounted"), context)).resolves.toBe(true);
++    // Started before the setting was turned on: still saved by copying.
++    await expect(on.hasMountedHome(ref("plain"), context)).resolves.toBe(false);
++    await expect(on.keepsHome(ref("plain"))).resolves.toBe(false);
++    await expect(on.hasMountedHome(ref("other"), context)).resolves.toBe(false);
++    await expect(on.hasMountedHome(ref("gone"), context)).resolves.toBe(false);
++  });
++
++  it.each([
++    [false, 1],
++    [true, 0],
++  ])("with the mount %s, copies the home %i times each way", async (homeMount, copies) => {
++    const root = await mkdtemp(path.join(os.tmpdir(), "rakazo-incus-home-"));
++    roots.push(root);
++    const home = new LocalAgentHomeStore(root);
++    const { provider, computer } = await start(homeMount);
++    const imported = vi.spyOn(provider, "importWorkspace").mockResolvedValue(undefined);
++    const exported = vi
++      .spyOn(provider, "exportWorkspace")
++      .mockImplementation(async function* () {});
++
++    expect(sandboxKindCapabilities("incus").serverHomeMount).toBe("optional");
++    await restoreComputerWorkspace(home, provider, "bot-a", computer, context);
++    await checkpointComputerWorkspace(home, provider, "bot-a", computer, context);
++
++    expect(imported).toHaveBeenCalledTimes(copies);
++    expect(exported).toHaveBeenCalledTimes(copies);
++  });
++
++  it.each([
++    [undefined, false],
++    ["", false],
++    ["1", false],
++    ["true", true],
++  ])("reads INCUS_SANDBOX_HOME_MOUNT=%s", async (value, persistent) => {
++    const provider = await incusComputer.create({
++      incusUrl: "https://incus.test:8443",
++      incusClientCert: "cert",
++      incusClientKey: "key",
++      incusHomeMount: value,
++    } as never);
++
++    expect(incusComputer.env?.incusHomeMount).toEqual({ name: "INCUS_SANDBOX_HOME_MOUNT" });
++    expect(provider.describe().capabilities.persistentHome).toBe(persistent);
++  });
++});
+diff --git a/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts b/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
+index 1a0d095..920cc7a 100644
+--- a/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
++++ b/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
+@@ -18,6 +18,7 @@ export interface Instance {
+   status: string;
+   ephemeral: boolean;
+   config: Record<string, string>;
++  devices?: Record<string, Record<string, string>>;
+   state?: {
+     network: Record<string, { addresses: { family: string; address: string; scope: string }[] }>;
+   };
+@@ -180,6 +181,7 @@ export class FakeIncus implements IncusClient {
+         ...running(config["user.rakazo-bot-id"]),
+         ...(this.failStart ? { status: "Stopped" } : {}),
+         config: { ...config },
++        ...(body.devices ? { devices: structuredClone(body.devices) as Instance["devices"] } : {}),
+       });
+       return this.failStart
+         ? { status: "Failure", status_code: 400, err: "Failed to start instance" }
+diff --git a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
+index 6ac43fc..f8f3e24 100644
+--- a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
++++ b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
+@@ -1,5 +1,6 @@
+ import { randomUUID, X509Certificate } from "node:crypto";
+ import { Agent as HttpsAgent } from "node:https";
++import path from "node:path";
+ import type { Readable } from "node:stream";
+ import { setTimeout as sleep } from "node:timers/promises";
+ import type { ConnectionOptions } from "node:tls";
+@@ -56,6 +57,8 @@ const IMAGE_COMMAND = "/usr/bin/env -u LD_PRELOAD /usr/local/bin/rakazo-computer
+ // Names the bot that owns an instance. An instance carrying another bot's value is never
+ // reused or replaced.
+ const BOT_ID_KEY = "user.rakazo-bot-id";
++// The disk device that mounts the server's copy of the bot's home as the computer's home.
++const HOME_DEVICE = "rakazo-home";
+ 
+ export interface IncusSandboxOptions {
+   /** HTTPS address of the Incus API, such as `https://incus.example.test:8443`. */
+@@ -69,6 +72,12 @@ export interface IncusSandboxOptions {
+   cpuLimit?: string;
+   memoryLimit?: string;
+   processLimit?: string;
++  /**
++   * Bind-mount the server's copy of each home into its instance, as Docker computers do, instead
++   * of copying files in and out. Incus must see `DATA_DIR/homes` at the same path as the server,
++   * and the server must run as uid and gid 1000, the computer image's user.
++   */
++  homeMount?: boolean;
+   readyTimeoutMs?: number;
+   unreferencedMachines?: UnreferencedMachineRecords;
+ }
+@@ -122,6 +131,7 @@ interface IncusInstance {
+   status?: string;
+   ephemeral?: boolean;
+   config?: Record<string, string>;
++  devices?: Record<string, { type?: string; source?: string; path?: string }>;
+   state?: {
+     network?: Record<
+       string,
+@@ -150,6 +160,7 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+   private readonly cpuLimit: string;
+   private readonly memoryLimit: string;
+   private readonly processLimit: string;
++  private readonly homeMount: boolean;
+   private readonly readyTimeoutMs: number;
+   private readonly client: IncusClient;
+ 
+@@ -161,6 +172,7 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+     this.cpuLimit = options.cpuLimit?.trim() || DEFAULT_CPU_LIMIT;
+     this.memoryLimit = options.memoryLimit?.trim() || DEFAULT_MEMORY_LIMIT;
+     this.processLimit = options.processLimit?.trim() || DEFAULT_PROCESS_LIMIT;
++    this.homeMount = options.homeMount === true;
+     this.readyTimeoutMs =
+       Number.isSafeInteger(options.readyTimeoutMs) && (options.readyTimeoutMs ?? 0) > 0
+         ? options.readyTimeoutMs!
+@@ -199,7 +211,7 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+     // The name is chosen here, so it is recorded before Incus is asked: a create whose answer is
+     // lost, or that this process does not outlive, is still deleted.
+     await recordUnreferencedMachine(this.machines, machine);
+-    await this.create(name, request.botId, signal);
++    await this.create(name, request.botId, request.homePath, signal);
+     try {
+       await this.waitForReady(name, request.botId, context);
+     } catch (error) {
+@@ -217,6 +229,31 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+     return instance?.status === "Running";
+   }
+ 
++  protected override persistentHome(): boolean {
++    return this.homeMount;
++  }
++
++  /** Per computer: an instance started before the setting was turned on still needs saving. */
++  async keepsHome(computer: ComputerRef): Promise<boolean> {
++    if (!this.homeMount) return false;
++    return this.mountsHome(computer, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
++  }
++
++  async hasMountedHome(computer: ComputerRef, context: AdapterContext): Promise<boolean> {
++    // Checked even with the setting off: an instance started with it on mounts the home until
++    // it stops, and exporting over that directory would delete its live files.
++    return this.mountsHome(computer, context.signal);
++  }
++
++  private async mountsHome(computer: ComputerRef, signal: AbortSignal): Promise<boolean> {
++    if (computer.kind !== "incus") return false;
++    const instance = await this.instance(instanceName(computer), signal);
++    return (
++      instance?.config?.[BOT_ID_KEY] === computer.botId &&
++      instance.devices?.[HOME_DEVICE]?.path === WORKSPACE
++    );
++  }
++
+   protected async relayBindHost(computer: ComputerRef, context: AdapterContext) {
+     const address = await this.screenAddress(computer, context);
+     return address.includes(":") ? "::" : "0.0.0.0";
+@@ -297,7 +334,23 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+     }
+   }
+ 
+-  private instanceSpec(name: string, botId: string) {
++  /**
++   * The mounted home, and the id mapping that lets the image's user own it: host uid and gid 1000
++   * appear as the same ids inside. `raw.idmap` rather than the device's `shift`, which Incus
++   * refuses for a project that restricts disk source paths.
++   */
++  private homeMountSpec(homePath: string) {
++    if (!path.isAbsolute(homePath)) {
++      throw new Error("Incus can only mount a home from an absolute path");
++    }
++    return {
++      config: { "raw.idmap": `both ${IMAGE_USER} ${IMAGE_USER}` },
++      devices: { [HOME_DEVICE]: { type: "disk", source: homePath, path: WORKSPACE } },
++    };
++  }
++
++  private instanceSpec(name: string, botId: string, homePath: string) {
++    const mount = this.homeMount ? this.homeMountSpec(homePath) : undefined;
+     const environment = { ...COMPUTER_CACHE_ENV, VNC_RESOLUTION: "1280x800" };
+     return {
+       name,
+@@ -325,7 +378,9 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+         ...Object.fromEntries(
+           Object.entries(environment).map(([key, value]) => [`environment.${key}`, value]),
+         ),
++        ...mount?.config,
+       },
++      ...(mount ? { devices: mount.devices } : {}),
+     };
+   }
+ 
+@@ -335,7 +390,12 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+     }
+   }
+ 
+-  private async create(name: string, botId: string, signal: AbortSignal): Promise<void> {
++  private async create(
++    name: string,
++    botId: string,
++    homePath: string,
++    signal: AbortSignal,
++  ): Promise<void> {
+     let accepted: IncusResponse | undefined;
+     try {
+       // Not cancelled with the caller: Incus may accept the request either way, and its answer
+@@ -344,7 +404,7 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+         "POST",
+         "/1.0/instances",
+         new AbortController().signal,
+-        this.instanceSpec(name, botId),
++        this.instanceSpec(name, botId, homePath),
+       );
+       signal.throwIfAborted();
+       expectSuccess(await this.waitOperation(accepted, signal, CREATE_TIMEOUT_MS));

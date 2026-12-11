@@ -58,5 +58,6 @@ python3Packages.buildPythonApplication {
   meta = {
     description = "Read-only MCP server over Beeper Desktop for Rakazo bots";
     mainProgram = "beeper-bridge";
+    license = lib.licenses.mit;
   };
 }

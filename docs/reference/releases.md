@@ -1,0 +1,25 @@
+---
+title: Releases
+description: How rakazo-nix is versioned and released, how a host follows a release, and the repository settings the automation needs.
+order: 7
+tags: [reference, releases, ci]
+updated: 2026-12-11
+---
+
+rakazo-nix is released with [release-please](https://github.com/googleapis/release-please). Its version is its own, not Rakazo's: `image-lock.json` records which Rakazo release a version packages.
+
+Every push to `main` updates one release pull request. Merging it tags `vX.Y.Z`, writes `CHANGELOG.md` and `version.txt`, and fast-forwards the `release` branch to the tag. `fix:` is a patch and `feat:` a minor. A major is only a `Release-As: <N>.0.0` footer. The first release is `1.0.0`, but the manifest starts at `0.0.0`, so release-please would propose `0.1.0`. Put a `Release-As: 1.0.0` footer in the merge commit message of the first pull request into `main` (the last paragraph of the message, after a blank line); do not set `release-as` in the config, which would stick after the release. That merge's title must be `feat:` or `fix:`: a `refactor:` title produces no release pull request.
+
+A host follows `github:Avunu/rakazo-nix/release`, and its own `flake.lock` pins what it runs.
+
+## Repository settings
+
+Set once, by an administrator:
+
+- Settings, Actions, General: allow GitHub Actions to create pull requests.
+- Settings, General: allow auto-merge.
+- A ruleset on `main` requiring `lint`, `flake` and `pr-policy`.
+- Rulesets that let `release` only fast-forward and `v*` tags never move.
+- The organisation's runners labelled `self-hosted` and `nixos`, with KVM.
+- Optionally the variable `AVUNU_CI_APP_ID` and the secret `AVUNU_CI_PRIVATE_KEY`, so that auto-merged pull requests start the `main` workflows.
+- The project in `Avunu/site-docs`' `projects.json`, or the `docs` check fails.

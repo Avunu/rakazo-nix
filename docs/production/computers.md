@@ -1,0 +1,135 @@
+---
+title: Bot computers on Incus
+description: Run each bot computer as an unprivileged Incus container.
+nav_title: Computers
+order: 15
+tags: [production, incus]
+updated: 2026-12-11
+---
+
+`services.rakazo-nix.computers.provider = "incus"` runs each bot's computer as an unprivileged
+[Incus](https://linuxcontainers.org/incus/) container on the same host, started from the
+published computer image. Nothing needs Docker or the supervisor. This page covers what the
+module sets up, what the host must provide, and what it does not protect against.
+
+```nix
+{
+  services.rakazo-nix = {
+    enable = true;
+    computers.provider = "incus";
+    # Optional, with their defaults:
+    # computers.incus.project = "rakazo";
+    # computers.incus.maxComputers = 8;
+    # computers.incus.bridge.address = "10.77.0.1/24";
+    computer.memory = "2g"; # per computer, as for Docker
+  };
+}
+```
+
+## What the module sets up
+
+| Piece | What |
+| --- | --- |
+| Incus | `virtualisation.incus` with a `dir` storage pool and the bridge `rakazo0` (IPv4 NAT, `ipv6.address = none`), listening on `127.0.0.1:8443` |
+| Project | `rakazo`, restricted, with its own default profile, `limits.containers`, and the computer image's registry as its only image server |
+| Network ACL | `rakazo-computers` on every computer's NIC: egress to private, link-local, multicast, cloud-metadata and tailnet ranges is rejected (v4 and v6); ingress only on the screen port from the bridge's own address |
+| Certificate | made on first start in `/var/lib/rakazo-incus`, trusted by Incus as restricted to the project; it cannot touch other projects, networks, ACLs or the project's own restrictions |
+| API and worker | `INCUS_SANDBOX_*` in `units.{api,worker}.environment`; certificate, key and the server's certificate in `units.{api,worker}.credentials`; `rakazo-incus-setup.service` runs before both |
+| Firewall | UDP 53 and 67 and TCP 53 open on the bridge only: without DHCP a computer gets no address |
+| Home mount | `INCUS_SANDBOX_HOME_MOUNT=true`, the `rakazo` user is uid 1000, root's subuid and subgid ranges gain `1000:1`, and the project allows a disk device only for `<stateDir>/appdata/homes` |
+
+`computer.memory`, `computer.cpus` and `computer.pidsLimit` become the Incus limits.
+`computer.memory = "none"` and `computer.pidsLimit = "none"` are refused: upstream's provider
+would fall back to its own defaults.
+
+The computer image defaults to the release the server is pinned to, by digest
+(`computers.incus.image`). It must come from an https registry; Incus pulls it for the first
+computer, which can take minutes. The image and the server must be the same release.
+
+### The home mount
+
+Docker computers work on the server's own copy of a bot's home. Upstream's Incus provider
+copies files in and out over exec instead, which loses symbolic links, empty folders and
+permissions, leaves out `.venv` and `node_modules`, and fails every save when one file is over
+64 MiB. With `computers.incus.homeMount = true` (the default), carried patch 0002 mounts
+`<stateDir>/appdata/homes/<key>` at `/home/rakazo` instead, as Docker does, so nothing is
+copied. This needs:
+
+- The `rakazo` user to be uid and group 1000, the computer image's user. The module sets it;
+  another module that sets a different uid is a conflict.
+- Incus to see that path where the API does, which holds when Incus runs on the same host.
+- Putting `<stateDir>/appdata/homes` on a filesystem with a quota, mounted `nosuid,nodev`.
+  Workspace size limits no longer bound a mounted home, so the quota is the only limit on disk.
+  Not JuiceFS.
+
+Incus refuses the disk device's `shift` option in a project that restricts disk paths, so the
+patch maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` instead.
+
+## Host requirements
+
+On a plain NixOS host the module covers them (NixOS's Incus module loads the kernel modules and
+sets Incus's sysctls). In a container, such as an app container on a cluster, they must come from
+the host that runs the container. A container cannot load modules or write most sysctls.
+
+| Requirement | Why |
+| --- | --- |
+| Kernel modules `fuse`, `veth`, `bridge`, `nft_masq`, `nft_chain_nat`, plus `nf_nat`, `nf_conntrack` and the `nft_*` modules the firewall uses | Instances' lxcfs, their network devices, the bridge and NAT. A container's `modprobe` fails |
+| `br_netfilter` not loaded, or `net.bridge.bridge-nf-call-iptables = 0` | With it on, the host's firewall sees a computer's DHCP request as invalid and drops it. The module sets this on a host; in a container it is the host's setting |
+| `net.ipv4.ip_forward = 1` | Computers reach the internet through the bridge's NAT |
+| Incus's own sysctls (`fs.inotify.max_user_instances`, `fs.aio-max-nr`, `kernel.keys.maxkeys` and the rest of [Incus's list](https://linuxcontainers.org/incus/docs/main/reference/server_settings/)) | Many instances; NixOS's Incus module sets them on a host |
+| `/dev/fuse` in the container, allowed (`rwm`) and bound | lxcfs. Without it instances do not start |
+| `CAP_BPF` in the container's bounding set | Incus applies each instance's device limits with a cgroup BPF program. systemd-nspawn's seccomp filter blocks `bpf()` without it |
+| A proc and a sysfs that the container's root mounts unmasked, before `incus.service` | The kernel only allows a user namespace to mount proc and sysfs where a fully visible pair exists, and nspawn masks `/proc` and mounts `/sys` read-only. `boot.isContainer` makes this module add `incus-nesting-mounts.service` |
+| `nftables` as the firewall (`networking.nftables.enable`) | Incus's ACLs and its NixOS module need it. The module defaults it on |
+| Root's subuid and subgid ranges: NixOS's Incus module's `1000000:1000000000`, and `1000:1` from this module | Instances' isolated id maps, and the home mount |
+| A local filesystem for `/var/lib/incus` with space for the image (several GB) and each computer's root disk | The `dir` pool has no quota per computer |
+
+Never pass `/dev/zfs` into the container: it exposes the node's whole storage pool. Use the
+`dir` pool on a path of the container's own.
+
+Not available on this setup: the protected sign-in browser and compute GPUs. AppArmor does not
+confine instances inside a container, so the boundary for what a bot's code does is the
+unprivileged instance and the kernel.
+
+## What is and is not blocked
+
+The ACL sits on each computer's NIC, so it also keeps computers off each other and off the
+bridge. It blocks: `0.0.0.0/8`, `10/8`, `100.64/10` (the CGNAT range, so the tailnet),
+`127/8`, `169.254/16` (cloud metadata), `172.16/12`, `192.0.0/24`, `192.168/16`,
+`198.18/15` and `224/3`, and for IPv6 `::1`, `fc00::/7` (which holds the tailnet's
+`fd7a:115c:a1e0::/48`), `fe80::/10` and multicast. Add ranges with
+`computers.incus.network.extraBlockedRanges`.
+
+Know what it does not cover:
+
+- **The host's other addresses.** A computer that connects to the host's public address does not
+  match any ACL rule. Only the host's firewall stands in the way, so do not open ports to the
+  bridge, and do not add the bridge to `networking.firewall.trustedInterfaces`.
+- **Public destinations.** Everything else is allowed, including the services you run on public
+  addresses.
+- With tailscaled in the same network namespace as Incus, the tailnet's addresses are
+  `100.64.0.0/10`, which the ACL rejects for computers. Only the API and worker, which are not
+  computers, reach a tailnet host (see [connectors](connectors.md)).
+
+## Sleeping and waking
+
+A computer is an ephemeral instance: stopping it (the API's stop, or the worker's idle sleep)
+deletes it, and the next start makes a new one. With the home mount the home is the server's
+copy and stays: a venv, symbolic links, empty folders, modes and big files are there for the
+next computer. `tests/incus-computers.nix` shows that with a 100 MiB file and a venv.
+
+## Tests
+
+| Check | What it proves |
+| --- | --- |
+| `incus-eval` | The module's values: environment, credentials, ACL ranges, project restrictions, uid and subuid, firewall ports, `boot.isContainer`, and the refusals |
+| `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed) |
+| `incus-nspawn` | The same scenario with the stack and its Incus inside a systemd-nspawn container configured as above |
+
+Both run with a stand-in computer image in `nix flake check`, so nothing multi-GB is fetched.
+The same scenarios with the published image, fetched by the digest in `image-lock.json`:
+
+```sh
+nix build .#checks.x86_64-linux.incus-computers.real --max-jobs 2
+nix build .#checks.x86_64-linux.incus-nspawn.real --max-jobs 2
+```
