@@ -50,10 +50,13 @@ in
 
     lib.mkFlake = import ./mk-flake.nix self;
 
-    templates = lib.mapAttrs (_: path: {
-      inherit path;
-      inherit (import (path + "/flake.nix")) description;
-    }) (entries ../templates);
+    # Every directory in templates/; each is a flake, which describes itself.
+    templates = lib.optionalAttrs (builtins.pathExists ../templates) (
+      lib.mapAttrs (name: _: {
+        path = ../templates + "/${name}";
+        inherit (import (../templates + "/${name}/flake.nix")) description;
+      }) (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ../templates))
+    );
   };
 
   perSystem =

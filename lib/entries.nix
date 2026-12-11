@@ -1,5 +1,5 @@
 # Every <dir>/<name>.nix and <dir>/<name>/default.nix, as { <name> = path; }. The flake's
-# packages, checks, module fragments, flake parts and templates are each found in one
+# packages, checks, module fragments and flake parts are each found in one
 # directory this way, so a new piece is a new file and no shared file is edited.
 lib: dir:
 lib.optionalAttrs (builtins.pathExists dir) (
