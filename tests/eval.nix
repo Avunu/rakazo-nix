@@ -134,16 +134,34 @@ let
       computers.provider = "none";
     };
   };
-  # What a module such as the Incus one adds to the api and worker.
+  # What another module adds to the api and worker. The names are made up, so that no real
+  # module's definitions collide with these.
   contributed = evalHost {
     services.rakazo-nix = {
       enable = true;
-      computers.provider = "incus";
+      computers.provider = "none";
       units.api = {
-        environment.INCUS_SANDBOX_URL = "https://127.0.0.1:8443";
-        credentials.INCUS_SANDBOX_CLIENT_KEY = "/var/lib/incus-client/client.key";
+        environment.EXAMPLE_URL = "https://127.0.0.1:8443";
+        credentials.EXAMPLE_KEY = "/var/lib/example/client.key";
       };
-      units.worker.environment.INCUS_SANDBOX_URL = "https://127.0.0.1:8443";
+      units.worker.environment.EXAMPLE_URL = "https://127.0.0.1:8443";
+    };
+  };
+  incus = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      computers.provider = "incus";
+    };
+  };
+  # The connector's token lives in the server's state folder when both are on one host.
+  movedState = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      stateDir = "/srv/rakazo";
+      connectors.beeper = {
+        enable = true;
+        keyFile = "/run/agenix/beeper-bridge-key";
+      };
     };
   };
   storeCredential = evalHost {
@@ -429,16 +447,24 @@ let
       && has (envOf noComputers "worker") "SANDBOX_PROVIDER" "none"
       && has (envOf enabled "api") "SANDBOX_PROVIDER" "docker"
     ))
+    (expect "the incus provider tells the api and worker, with no Docker" (
+      evaluates incus != ""
+      && !incus.virtualisation.docker.enable
+      && has (envOf incus "api") "SANDBOX_PROVIDER" "incus"
+      && has (envOf incus "worker") "SANDBOX_PROVIDER" "incus"
+    ))
+    (expect "the connector's token follows the server's stateDir" (
+      lib.elem "beeper-token:/srv/rakazo/beeper-token" movedState.systemd.services.beeper-bridge.serviceConfig.LoadCredential
+      && movedState.services.rakazo-nix.hostCheck.args.beeperTokenFile == "/srv/rakazo/beeper-token"
+    ))
     (expect "a module's environment and credentials reach the units it names, and no other" (
       evaluates contributed != ""
-      && has (envOf contributed "api") "SANDBOX_PROVIDER" "incus"
-      && has (envOf contributed "api") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
-      && has (envOf contributed "worker") "INCUS_SANDBOX_URL" "https://127.0.0.1:8443"
-      && !(envOf contributed "web" ? INCUS_SANDBOX_URL)
-      && lib.elem "INCUS_SANDBOX_CLIENT_KEY:/var/lib/incus-client/client.key" (unit contributed "api")
+      && has (envOf contributed "api") "EXAMPLE_URL" "https://127.0.0.1:8443"
+      && has (envOf contributed "worker") "EXAMPLE_URL" "https://127.0.0.1:8443"
+      && !(envOf contributed "web" ? EXAMPLE_URL)
+      && lib.elem "EXAMPLE_KEY:/var/lib/example/client.key" (unit contributed "api")
       .serviceConfig.LoadCredential
-      && lib.hasInfix " --credential INCUS_SANDBOX_CLIENT_KEY -- " (unit contributed "api")
-      .serviceConfig.ExecStart
+      && lib.hasInfix " --credential EXAMPLE_KEY -- " (unit contributed "api").serviceConfig.ExecStart
       && !(lib.hasInfix "--credential" (unit contributed "worker").serviceConfig.ExecStart)
     ))
     (expect "a credential from the Nix store is refused" (

@@ -40,7 +40,8 @@ in
     };
     tokenFile = mkOption {
       type = absolutePath;
-      default = "/var/lib/rakazo/beeper-token";
+      default = "${if serverStateDir != null then serverStateDir else "/var/lib/rakazo"}/beeper-token";
+      defaultText = lib.literalMD "`beeper-token` in the server's `stateDir`, or in /var/lib/rakazo without the server";
       description = ''
         Beeper token with only the `read` scope, written by
         `sudo beeper-bridge-login <this path>`. The bridge refuses to start
