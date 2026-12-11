@@ -1,0 +1,832 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rakazo-nix <rakazo-nix@example.com>
+Date: Fri, 11 Dec 2026 12:18:08 -0500
+Subject: [PATCH 1/2] feat(mcp): allow listed hostnames to serve MCP from a
+ private network
+
+Self-hosted instances often need to reach one or two MCP servers on a private
+network (a tailnet, a LAN). Today the only way is MCP_ALLOW_PRIVATE_ENDPOINT,
+which opens every private and loopback address to every member, for MCP, API and
+GraphQL connectors, secret requests and model endpoints alike.
+
+MCP_PRIVATE_HOSTS is a comma-separated list of exact DNS names. With the
+instance-wide flag still off, an MCP URL whose hostname is listed may resolve to
+RFC 1918, CGNAT (100.64.0.0/10) or IPv6 unique-local (fc00::/7) addresses, over
+HTTPS only.
+
+- Loopback, link-local, cloud metadata, multicast, IPv4-mapped and NAT64 forms
+  stay refused. So does any answer that mixes private and public addresses.
+- The answer is checked again in the connect-time DNS lookup, so a name that
+  rebinds after the first check reaches nothing. Redirects stay rejected.
+- Names match exactly, as the URL parser spells them (lowercase, punycode). No
+  wildcards, subdomains, trailing-dot aliases, ports or IP literals. An entry
+  that is not a bare name stops the API and worker at startup.
+- It applies to MCP only: saving and probing servers, the add_mcp_server tool,
+  runs, events, OAuth discovery and token requests, and MCP tool installs. API
+  and GraphQL connectors, model endpoints and secret requests do not read it.
+
+Every member can reach every port and path on a listed host, and an OAuth
+document from any MCP server can point a token request at one. List hosts that
+expect that. With an HTTP proxy configured, add listed hosts to NO_PROXY:
+otherwise the proxy is asked to connect to the checked private address.
+
+Set the variable on the API and the worker.
+---
+ .env.example                                  |   4 +
+ apps/api/src/env.ts                           |   4 +
+ apps/api/src/integrations/mcp-servers.ts      |   1 +
+ apps/api/src/router.ts                        |   2 +
+ apps/api/src/routes/capabilities.ts           |   1 +
+ .../src/integrations/installed-connectors.ts  |   6 +
+ .../adapters/src/mcp/events/event-client.ts   |   2 +
+ packages/adapters/src/mcp/mcp-connector.ts    |   3 +
+ packages/adapters/src/mcp/mcp-oauth.ts        |  10 +
+ packages/adapters/src/mcp/mcp-server-tool.ts  |   1 +
+ packages/adapters/src/mcp/mcp-transport.ts    |   7 +-
+ .../adapters/src/mcp/private-hosts.test.ts    | 278 ++++++++++++++++++
+ packages/adapters/src/mcp/remote-mcp.ts       |  60 +++-
+ .../adapters/src/runs/assembly/run-runtime.ts |  12 +
+ .../src/runs/executor/executor-deps.ts        |   1 +
+ 15 files changed, 385 insertions(+), 7 deletions(-)
+ create mode 100644 packages/adapters/src/mcp/private-hosts.test.ts
+
+diff --git a/.env.example b/.env.example
+index f7208a4..a64222f 100644
+--- a/.env.example
++++ b/.env.example
+@@ -491,6 +491,10 @@ RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP=
+ # Self-hosted voice is hidden from settings when this is unset and
+ # RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC=0. Its connection details are entered in the UI.
+ MCP_ALLOW_PRIVATE_ENDPOINT=
++# Comma-separated exact hostnames of remote MCP servers that may resolve to private, CGNAT or
++# IPv6 unique-local addresses, over HTTPS only, with MCP_ALLOW_PRIVATE_ENDPOINT left off. Every
++# user can reach every port and path on a listed host. Set it on the API and the worker.
++MCP_PRIVATE_HOSTS=
+ # External credential providers for website logins (docs/external-credentials.md): origins,
+ # each optionally bound to people as origin@userId+userId. Unset hides the feature.
+ RAKAZO_CREDENTIAL_PROVIDER_ORIGINS=
+diff --git a/apps/api/src/env.ts b/apps/api/src/env.ts
+index 3d71204..1c6bf93 100644
+--- a/apps/api/src/env.ts
++++ b/apps/api/src/env.ts
+@@ -17,6 +17,7 @@ import {
+   messagingEnvFromProcess,
+   openAiCompatAllowPublicHosts,
+   parseMcpOAuthDefaultClients,
++  parsePrivateHosts,
+   resolveCloudAgentProvider,
+   resolveDeploymentModel,
+   resolveSandboxProvider,
+@@ -200,6 +201,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
+   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
+   /** Deployment-owner escape for remote MCP on RFC1918 / Docker-network hosts. */
+   mcpAllowPrivateEndpoint: boolean;
++  /** `MCP_PRIVATE_HOSTS`, parsed. */
++  mcpPrivateHosts: string[];
+   /** Clients registered for every user, keyed by authorization server (MCP_OAUTH_DEFAULT_CLIENTS). */
+   mcpOAuthDefaultClients: McpOAuthDefaultClients;
+   port: number;
+@@ -460,6 +463,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+       .filter(Boolean),
+     mcpStdio: mcpStdioOptionsFromEnv(source),
+     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
++    mcpPrivateHosts: parsePrivateHosts(source.MCP_PRIVATE_HOSTS),
+     mcpOAuthDefaultClients: parseMcpOAuthDefaultClients(source.MCP_OAUTH_DEFAULT_CLIENTS),
+     port: Number(source.API_PORT ?? 3100),
+     gitSha: optional(source.GIT_SHA) ?? optional(source.RAKAZO_GIT_SHA),
+diff --git a/apps/api/src/integrations/mcp-servers.ts b/apps/api/src/integrations/mcp-servers.ts
+index 868c2ac..76bdaf0 100644
+--- a/apps/api/src/integrations/mcp-servers.ts
++++ b/apps/api/src/integrations/mcp-servers.ts
+@@ -226,6 +226,7 @@ export async function assertMcpRemoteEndpoint(
+   try {
+     await assertSafeRemoteUrl(endpoint, deps.remoteConnectors?.resolveHostname, {
+       allowPrivateEndpoint: mayUsePrivateEndpoint(deps),
++      privateHosts: deps.env.mcpPrivateHosts,
+     });
+   } catch (error) {
+     if (!isHostNotFound(error)) throw error;
+diff --git a/apps/api/src/router.ts b/apps/api/src/router.ts
+index c03c34e..7cbfd60 100644
+--- a/apps/api/src/router.ts
++++ b/apps/api/src/router.ts
+@@ -227,6 +227,7 @@ export interface RouterDeps {
+     integrationsCatalogUrl?: string;
+     pluginShareCardsUrl?: string;
+     mcpAllowPrivateEndpoint?: boolean;
++    mcpPrivateHosts?: readonly string[];
+     desktopHostChoiceEnabled?: boolean;
+     computerSettingsEnabled?: boolean;
+     /** The apps this deployment registered with computer providers, so accounts sign in to them. */
+@@ -314,6 +315,7 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
+     integrationsCatalogUrl: env.integrationsCatalogUrl,
+     pluginShareCardsUrl: env.pluginShareCardsUrl,
+     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
++    mcpPrivateHosts: env.mcpPrivateHosts,
+     desktopHostChoiceEnabled: Boolean(env.desktopStackToken),
+     computerSettingsEnabled: env.computerSettingsEnabled,
+     computerSignInClients: computerProviderRegistry.flatMap(
+diff --git a/apps/api/src/routes/capabilities.ts b/apps/api/src/routes/capabilities.ts
+index 560a81f..c1fb529 100644
+--- a/apps/api/src/routes/capabilities.ts
++++ b/apps/api/src/routes/capabilities.ts
+@@ -242,6 +242,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
+             signal: context.signal,
+             remote: deps.remoteConnectors,
+             allowPrivateEndpoint: mayUsePrivateEndpoint(deps),
++            privateHosts: deps.env.mcpPrivateHosts,
+           });
+           config = verified.config;
+         }
+diff --git a/packages/adapters/src/integrations/installed-connectors.ts b/packages/adapters/src/integrations/installed-connectors.ts
+index e033eb2..de761b5 100644
+--- a/packages/adapters/src/integrations/installed-connectors.ts
++++ b/packages/adapters/src/integrations/installed-connectors.ts
+@@ -154,6 +154,8 @@ export class InstalledConnectorProvider implements ConnectorProvider {
+     private readonly remote: RemoteConnectorDependencies = {},
+     /** Instance flag letting every user reach loopback / LAN endpoints. */
+     private readonly allowPrivateEndpoint = false,
++    /** As `RemoteUrlPolicy.privateHosts`; MCP installs only, never API or GraphQL ones. */
++    private readonly privateHosts: readonly string[] = [],
+   ) {}
+ 
+   /** Decided per request from the install owner's current standing, so an install saved
+@@ -260,6 +262,7 @@ export class InstalledConnectorProvider implements ConnectorProvider {
+         credential = await this.loadCredential(install, context);
+         const tools = await listRemoteMcpTools({
+           ...remote,
++          privateHosts: this.privateHosts,
+           endpoint: install.source,
+           headers: connectorHeaders(config, credential),
+           signal: context.signal,
+@@ -365,6 +368,7 @@ export class InstalledConnectorProvider implements ConnectorProvider {
+         const config = McpConfigSchema.parse(install.config);
+         const session = {
+           ...remote,
++          privateHosts: this.privateHosts,
+           endpoint: install.source,
+           headers: connectorHeaders(config, credential),
+           signal: context.signal,
+@@ -463,6 +467,7 @@ export async function verifyMcpInstall(input: {
+   remote?: RemoteConnectorDependencies;
+   /** Loopback / LAN endpoint escape: operator-configured instance flag. */
+   allowPrivateEndpoint?: boolean;
++  privateHosts?: readonly string[];
+ }): Promise<{ config: Record<string, unknown>; toolCount: number }> {
+   assertNoSensitiveQuery(input.source);
+   const config = parseConnectorSetting(McpConfigSchema, input.config);
+@@ -475,6 +480,7 @@ export async function verifyMcpInstall(input: {
+         headers: connectorHeaders(config, input.credential),
+         signal: input.signal,
+         allowPrivateEndpoint: input.allowPrivateEndpoint,
++        privateHosts: input.privateHosts,
+       }),
+     input,
+   );
+diff --git a/packages/adapters/src/mcp/events/event-client.ts b/packages/adapters/src/mcp/events/event-client.ts
+index b5c74c2..c3cd1a7 100644
+--- a/packages/adapters/src/mcp/events/event-client.ts
++++ b/packages/adapters/src/mcp/events/event-client.ts
+@@ -141,6 +141,7 @@ export class McpEventClient {
+     private readonly oauth: McpOAuthBroker,
+     private readonly network?: RemoteTransportDependencies,
+     private readonly allowPrivateEndpoint?: boolean,
++    private readonly privateHosts?: readonly string[],
+   ) {}
+ 
+   async servers(scope: Scope) {
+@@ -348,6 +349,7 @@ export class McpEventClient {
+         allowHttpLocalhost: localHttp,
+         allowLocalHttpCredentials: localHttp,
+         allowPrivateEndpoint: this.allowPrivateEndpoint,
++        privateHosts: this.privateHosts,
+       },
+       { allowedHeaders: [...configured.keys()] },
+       this.network,
+diff --git a/packages/adapters/src/mcp/mcp-connector.ts b/packages/adapters/src/mcp/mcp-connector.ts
+index ffdb124..356c3bf 100644
+--- a/packages/adapters/src/mcp/mcp-connector.ts
++++ b/packages/adapters/src/mcp/mcp-connector.ts
+@@ -280,6 +280,8 @@ export type McpConnectorOptions = {
+    * `notify`, an expired sign-in also leaves its authorization card in the run's chat. */
+   events?: Pick<ThreadEvents, "append"> & Partial<Pick<ThreadEvents, "notify">>;
+   allowPrivateEndpoint?: boolean;
++  /** As `RemoteUrlPolicy.privateHosts`. */
++  privateHosts?: readonly string[];
+   /** Where `npx` packages are installed; see `defaultMcpPackagesRoot`. */
+   packagesDir?: string;
+   /** Upper bound for installing an `npx` package. */
+@@ -1496,6 +1498,7 @@ export class McpConnector implements ConnectorProvider {
+               allowHttpLocalhost: localHttp,
+               allowLocalHttpCredentials: localHttp,
+               allowPrivateEndpoint,
++              privateHosts: this.options.privateHosts,
+             },
+             transport: server.transport === "sse" ? "sse" : "streamable-http",
+             allowLegacySse: server.transport === "sse",
+diff --git a/packages/adapters/src/mcp/mcp-oauth.ts b/packages/adapters/src/mcp/mcp-oauth.ts
+index 6a91a62..b877c12 100644
+--- a/packages/adapters/src/mcp/mcp-oauth.ts
++++ b/packages/adapters/src/mcp/mcp-oauth.ts
+@@ -696,6 +696,7 @@ function oauthFetch(
+    * server, which could name any token endpoint and receive the shared secret.
+    */
+   restrictToEndpointOrigin = false,
++  privateHosts: readonly string[] = [],
+ ): {
+   fetch: typeof fetch;
+   close: () => Promise<void>;
+@@ -724,6 +725,7 @@ function oauthFetch(
+       allowHttpLocalhost: localHttp,
+       allowLocalHttpCredentials: localHttp,
+       allowPrivateEndpoint,
++      privateHosts,
+     },
+     { headers },
+     network,
+@@ -1077,6 +1079,8 @@ export class McpOAuthBroker {
+     private readonly cleanupJobs?: SecretCleanupDeps["jobs"],
+     /** Clients the operator registered for every user, keyed by authorization server. */
+     private readonly defaultClients: McpOAuthDefaultClientSource = fixedMcpOAuthDefaultClients(),
++    /** As `RemoteUrlPolicy.privateHosts`. */
++    private readonly privateHosts: readonly string[] = [],
+   ) {}
+ 
+   /** Secrets that sit outside any user's credential and must still never be shown. */
+@@ -1105,6 +1109,7 @@ export class McpOAuthBroker {
+         this.allowPrivateEndpoint,
+         this.defaultClientSecrets(),
+         defaultListsServer(defaults, endpoint),
++        this.privateHosts,
+       );
+       const inspectSignal = combineSignals(signal, AbortSignal.timeout(OAUTH_INSPECT_TIMEOUT_MS));
+       const fetchFn: typeof fetch = (input, init) =>
+@@ -1259,6 +1264,7 @@ export class McpOAuthBroker {
+       this.allowPrivateEndpoint,
+       this.defaultClientSecrets(),
+       atIssuerOnly,
++      this.privateHosts,
+     );
+     let retryOnLoopback = false;
+     try {
+@@ -1474,6 +1480,8 @@ export class McpOAuthBroker {
+       { oauth: { clientInformation: pending.provider.clientInformation() } },
+       this.allowPrivateEndpoint,
+       this.defaultClientSecrets(),
++      false,
++      this.privateHosts,
+     );
+     try {
+       if (pending.stdio)
+@@ -1668,6 +1676,8 @@ export class McpOAuthBroker {
+       {},
+       this.allowPrivateEndpoint,
+       this.defaultClientSecrets(),
++      false,
++      this.privateHosts,
+     );
+     let stored: { id: string; ciphertext: string } | undefined;
+     let rotated: { material: OAuthMaterial; grant: TokenGrant; spent: string | null } | undefined;
+diff --git a/packages/adapters/src/mcp/mcp-server-tool.ts b/packages/adapters/src/mcp/mcp-server-tool.ts
+index 90e3d6c..ef855f8 100644
+--- a/packages/adapters/src/mcp/mcp-server-tool.ts
++++ b/packages/adapters/src/mcp/mcp-server-tool.ts
+@@ -156,6 +156,7 @@ export async function addMcpServerFromTool(
+   try {
+     await assertSafeRemoteUrl(parsed.endpoint, deps.secretHttp?.resolveHostname, {
+       allowPrivateEndpoint: deps.mcpAllowPrivateEndpoint === true,
++      privateHosts: deps.mcpPrivateHosts,
+     });
+     assertNoMcpEndpointCredential(parsed.endpoint);
+   } catch (error) {
+diff --git a/packages/adapters/src/mcp/mcp-transport.ts b/packages/adapters/src/mcp/mcp-transport.ts
+index 8a2c40a..c2a24bd 100644
+--- a/packages/adapters/src/mcp/mcp-transport.ts
++++ b/packages/adapters/src/mcp/mcp-transport.ts
+@@ -49,6 +49,8 @@ export interface McpUrlPolicy {
+   allowLocalHttpCredentials?: boolean;
+   /** Permit RFC1918 / Docker-network hosts when the operator enabled the escape. */
+   allowPrivateEndpoint?: boolean;
++  /** As `RemoteUrlPolicy.privateHosts`. */
++  privateHosts?: readonly string[];
+   /** Hosts allowed after redirects (redirects are rejected by default). */
+   allowedHosts?: readonly string[];
+ }
+@@ -217,7 +219,10 @@ export function secureFetch(
+   const safeRemoteFetch = createSafeRemoteFetch(
+     network.fetch,
+     network.resolveHostname,
+-    { allowPrivateEndpoint: urlPolicy.allowPrivateEndpoint },
++    {
++      allowPrivateEndpoint: urlPolicy.allowPrivateEndpoint,
++      privateHosts: urlPolicy.privateHosts,
++    },
+     undefined,
+     responseTimeouts,
+   );
+diff --git a/packages/adapters/src/mcp/private-hosts.test.ts b/packages/adapters/src/mcp/private-hosts.test.ts
+new file mode 100644
+index 0000000..e30dbe5
+--- /dev/null
++++ b/packages/adapters/src/mcp/private-hosts.test.ts
+@@ -0,0 +1,278 @@
++import type { AddressInfo } from "node:net";
++import { createServer } from "node:net";
++import { describe, expect, it, vi } from "vitest";
++import { prepareApiInstall, verifyMcpInstall } from "../integrations/installed-connectors.js";
++import { runRuntimeEnvFromProcess } from "../runs/assembly/run-runtime.js";
++import { McpOAuthBroker } from "./mcp-oauth.js";
++import { secureFetch } from "./mcp-transport.js";
++import {
++  assertSafeRemoteUrl,
++  ConnectorRedirectError,
++  createSafeLookup,
++  createSafeRemoteFetch,
++  parsePrivateHosts,
++} from "./remote-mcp.js";
++
++const HOST = "tools.example.test";
++const URL_ = `https://${HOST}/mcp`;
++const policy = { privateHosts: [HOST] };
++
++function resolver(...addresses: string[]) {
++  return async () =>
++    addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }) as const);
++}
++
++describe("MCP_PRIVATE_HOSTS parsing", () => {
++  it("reads bare names the way a URL parser spells them", () => {
++    expect(parsePrivateHosts(undefined)).toEqual([]);
++    expect(parsePrivateHosts(" , ")).toEqual([]);
++    expect(parsePrivateHosts("Box.Example.TEST, bücher.example.test,nas.local")).toEqual([
++      "box.example.test",
++      "xn--bcher-kva.example.test",
++      "nas.local",
++    ]);
++  });
++
++  it.each([
++    "https://box.example.test",
++    "box.example.test:443",
++    "box.example.test/mcp",
++    "box.example.test\\mcp",
++    "alice@box.example.test",
++    "*.example.test",
++    "box.example.test.",
++    "box%2eexample.test",
++    "box.example.test other.example.test",
++    "10.0.0.8",
++    "[fd00::1]",
++    "fd00::1",
++    "2130706433",
++    "0x7f.1",
++    "１０．０．０．１",
++  ])("refuses %s", (entry) => {
++    expect(() => parsePrivateHosts(entry)).toThrow("is not a hostname");
++  });
++
++  it("reaches the run environment of the API and worker", () => {
++    expect(
++      runRuntimeEnvFromProcess({ NODE_ENV: "test", MCP_PRIVATE_HOSTS: HOST }).mcpPrivateHosts,
++    ).toEqual([HOST]);
++    expect(runRuntimeEnvFromProcess({ NODE_ENV: "test" }).mcpPrivateHosts).toBeUndefined();
++  });
++});
++
++describe("MCP_PRIVATE_HOSTS URL policy", () => {
++  it.each([
++    ["10.0.0.8"],
++    ["172.16.4.4"],
++    ["192.168.1.20"],
++    ["100.64.0.9"],
++    ["100.101.102.103", "fd7a:115c:a1e0::9"],
++    ["203.0.113.10"],
++  ])("lets a listed host resolve to %s %s", async (...addresses) => {
++    await expect(
++      assertSafeRemoteUrl(URL_, resolver(...addresses.filter(Boolean)), policy),
++    ).resolves.toEqual(new URL(URL_));
++  });
++
++  it.each([
++    ["loopback", "127.0.0.1"],
++    ["IPv6 loopback", "::1"],
++    ["unspecified", "0.0.0.0"],
++    ["link-local", "169.254.1.1"],
++    ["IPv6 link-local", "fe80::1"],
++    ["metadata", "169.254.169.254"],
++    ["IPv6 metadata", "fd00:ec2::254"],
++    ["CGNAT-range metadata", "100.100.100.200"],
++    ["mapped private", "::ffff:10.0.0.1"],
++    ["mapped metadata", "::ffff:169.254.169.254"],
++    ["NAT64 private", "64:ff9b::a00:1"],
++    ["multicast", "224.0.0.1"],
++    ["not an address", "box"],
++  ])("refuses a listed host that resolves to %s", async (_name, address) => {
++    await expect(assertSafeRemoteUrl(URL_, resolver(address), policy)).rejects.toThrow(
++      "private address",
++    );
++    // A good address beside the bad one does not carry it.
++    await expect(assertSafeRemoteUrl(URL_, resolver("10.0.0.8", address), policy)).rejects.toThrow(
++      "private address",
++    );
++  });
++
++  it("refuses mixed and empty answers", async () => {
++    await expect(
++      assertSafeRemoteUrl(URL_, resolver("10.0.0.8", "203.0.113.10"), policy),
++    ).rejects.toThrow("private address");
++    await expect(assertSafeRemoteUrl(URL_, resolver(), policy)).rejects.toThrow("private address");
++  });
++
++  it("matches the exact name, in the parser's spelling, on any port", async () => {
++    const resolve = resolver("10.0.0.8");
++    for (const url of [
++      "https://TOOLS.Example.Test/mcp",
++      "https://tools.example.test:8443/other?x=1",
++      "https://ｔools.example.test/mcp",
++    ]) {
++      await expect(assertSafeRemoteUrl(url, resolve, policy)).resolves.toBeInstanceOf(URL);
++    }
++    for (const url of [
++      "https://tools.example.test./mcp",
++      "https://a.tools.example.test/mcp",
++      "https://tools.example.test.evil.test/mcp",
++      "https://xtools.example.test/mcp",
++      "https://example.test/mcp",
++      "https://tооls.example.test/mcp",
++      "https://tools.example.test@evil.example.test/mcp",
++      "https://tools.example.test%2f@evil.example.test/mcp",
++    ]) {
++      await expect(assertSafeRemoteUrl(url, resolve, policy)).rejects.toThrow();
++    }
++  });
++
++  it("keeps HTTPS, credentials and fragments as they were", async () => {
++    const resolve = resolver("10.0.0.8");
++    await expect(assertSafeRemoteUrl(`http://${HOST}/mcp`, resolve, policy)).rejects.toThrow(
++      "must use HTTPS",
++    );
++    await expect(assertSafeRemoteUrl(`https://a:b@${HOST}/`, resolve, policy)).rejects.toThrow(
++      "credentials",
++    );
++    await expect(assertSafeRemoteUrl(`https://${HOST}/#a`, resolve, policy)).rejects.toThrow(
++      "fragment",
++    );
++  });
++
++  it("opens reserved local names only when listed, and never a metadata name", async () => {
++    const resolve = resolver("192.168.1.20");
++    await expect(assertSafeRemoteUrl("https://nas.local/mcp", resolve, policy)).rejects.toThrow(
++      "private host",
++    );
++    await expect(
++      assertSafeRemoteUrl("https://nas.local/mcp", resolve, { privateHosts: ["nas.local"] }),
++    ).resolves.toBeInstanceOf(URL);
++    await expect(
++      assertSafeRemoteUrl("https://metadata.google.internal/", resolve, {
++        privateHosts: ["metadata.google.internal"],
++      }),
++    ).rejects.toThrow("private host");
++    await expect(
++      assertSafeRemoteUrl("https://localhost/", resolver("127.0.0.1"), {
++        privateHosts: ["localhost"],
++      }),
++    ).rejects.toThrow("private address");
++  });
++
++  it("changes nothing for unlisted hosts and private literals", async () => {
++    await expect(
++      assertSafeRemoteUrl("https://other.example.test/mcp", resolver("10.0.0.8"), policy),
++    ).rejects.toThrow("private address");
++    await expect(
++      assertSafeRemoteUrl("https://10.0.0.8/mcp", resolver("10.0.0.8"), policy),
++    ).rejects.toThrow("private host");
++  });
++});
++
++describe("MCP_PRIVATE_HOSTS connections", () => {
++  it("rechecks the answer at connect time, so a rebound name reaches nothing", async () => {
++    let connections = 0;
++    const server = createServer((socket) => {
++      connections += 1;
++      socket.destroy();
++    });
++    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
++    const { port } = server.address() as AddressInfo;
++    let calls = 0;
++    const rebinding = async () => {
++      calls += 1;
++      return [{ address: calls === 1 ? "10.0.0.8" : "127.0.0.1", family: 4 as const }];
++    };
++    const safeFetch = createSafeRemoteFetch(undefined, rebinding, policy);
++    try {
++      await expect(safeFetch(`https://${HOST}:${port}/mcp`)).rejects.toThrow("private address");
++      expect(calls).toBe(2);
++      expect(connections).toBe(0);
++    } finally {
++      await safeFetch.close();
++      server.close();
++    }
++  });
++
++  it("applies the same rule in the dispatcher's lookup", async () => {
++    const lookup = (address: string) =>
++      new Promise((resolve, reject) => {
++        createSafeLookup(resolver(address), policy)(HOST, { all: true }, (error, result) =>
++          error ? reject(error) : resolve(result),
++        );
++      });
++    await expect(lookup("100.64.0.9")).resolves.toEqual([{ address: "100.64.0.9", family: 4 }]);
++    await expect(lookup("169.254.169.254")).rejects.toThrow("private address");
++  });
++
++  it("still rejects a listed host's redirects", async () => {
++    const redirect = vi.fn(
++      async () => new Response(null, { status: 302, headers: { location: "https://10.0.0.9/" } }),
++    );
++    const safeFetch = createSafeRemoteFetch(redirect, resolver("10.0.0.8"), policy);
++    try {
++      await expect(safeFetch(URL_)).rejects.toThrow(ConnectorRedirectError);
++      expect(redirect).toHaveBeenCalledOnce();
++    } finally {
++      await safeFetch.close();
++    }
++  });
++
++  it("carries the list through the MCP transport", async () => {
++    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
++    const network = { fetch, resolveHostname: resolver("10.0.0.8") };
++    const listed = secureFetch(new URL(URL_), policy, {}, network);
++    const unlisted = secureFetch(new URL(URL_), {}, {}, network);
++    try {
++      await expect(listed(URL_)).resolves.toMatchObject({ status: 204 });
++      await expect(unlisted(URL_)).rejects.toThrow("private address");
++      expect(fetch).toHaveBeenCalledOnce();
++    } finally {
++      await listed.close();
++      await unlisted.close();
++    }
++  });
++
++  it("covers OAuth discovery", async () => {
++    const fetch = vi.fn(async () => new Response("not found", { status: 404 }));
++    const network = { fetch, resolveHostname: resolver("10.0.0.8") };
++    const prisma = {} as never;
++    const broker = (hosts: string[]) =>
++      new McpOAuthBroker(prisma, {} as never, network, false, undefined, undefined, hosts);
++    await broker([]).inspectOAuthRequirements(URL_);
++    expect(fetch).not.toHaveBeenCalled();
++    await broker([HOST]).inspectOAuthRequirements(URL_);
++    expect(fetch).toHaveBeenCalled();
++  });
++
++  it("covers MCP installs and no other connector kind", async () => {
++    const fetch = vi.fn(async () => new Response("not found", { status: 404 }));
++    const remote = { fetch, resolveHostname: resolver("10.0.0.8") };
++    await expect(
++      verifyMcpInstall({ source: URL_, config: { auth: { type: "none" } }, remote }),
++    ).rejects.toThrow();
++    expect(fetch).not.toHaveBeenCalled();
++    await expect(
++      verifyMcpInstall({
++        source: URL_,
++        config: { auth: { type: "none" } },
++        remote,
++        privateHosts: [HOST],
++      }),
++    ).rejects.toThrow();
++    expect(fetch).toHaveBeenCalled();
++    fetch.mockClear();
++    // API installs take no list, even when a caller's request policy carries one.
++    await expect(
++      prepareApiInstall({
++        source: `https://${HOST}/openapi.json`,
++        config: { openApi: true, auth: { type: "none" } },
++        remote,
++      }),
++    ).rejects.toThrow();
++    expect(fetch).not.toHaveBeenCalled();
++  });
++});
+diff --git a/packages/adapters/src/mcp/remote-mcp.ts b/packages/adapters/src/mcp/remote-mcp.ts
+index 92d06d1..56be06f 100644
+--- a/packages/adapters/src/mcp/remote-mcp.ts
++++ b/packages/adapters/src/mcp/remote-mcp.ts
+@@ -19,6 +19,7 @@ import {
+   isLocalhostOrLoopbackIp,
+   isLoopbackAddress,
+   isNonPublicAddress,
++  isPrivateNetworkAddress,
+   MCP_APP_READ_TIMEOUT_MS,
+   normalizeHost,
+ } from "@rakazo/contracts";
+@@ -73,6 +74,26 @@ export { limitRemoteMcpPayload };
+ export interface RemoteUrlPolicy {
+   /** Deployment-owner escape for loopback / LAN / Docker-network endpoints. Default off. */
+   allowPrivateEndpoint?: boolean;
++  /** MCP servers only: exact hostnames (see `parsePrivateHosts`) whose HTTPS endpoint may
++   * resolve to a private network. Unlike `allowPrivateEndpoint`, never loopback or HTTP. */
++  privateHosts?: readonly string[];
++}
++
++/**
++ * `MCP_PRIVATE_HOSTS`: comma-separated DNS names, in the form a URL parser gives them
++ * (lowercase, punycode). Anything but a bare name is refused, so a typo fails at startup.
++ */
++export function parsePrivateHosts(value: string | undefined): string[] {
++  const entries = (value ?? "").split(",").map((entry) => entry.trim());
++  return entries.filter(Boolean).map((entry) => {
++    const hostname = /[\s/\\?#@:*%[\]]/.test(entry)
++      ? ""
++      : (URL.parse(`https://${entry}`)?.hostname ?? "");
++    if (!hostname || hostname.endsWith(".") || ipVersion(hostname) !== 0) {
++      throw new Error(`MCP_PRIVATE_HOSTS: "${entry}" is not a hostname`);
++    }
++    return hostname;
++  });
+ }
+ 
+ export interface RemoteTransportDependencies {
+@@ -274,7 +295,10 @@ async function withRemoteMcpClient<T>(
+   run: McpRun<T>,
+   deadlineMs: number | null,
+ ): Promise<T> {
+-  const policy = { allowPrivateEndpoint: options.allowPrivateEndpoint };
++  const policy = {
++    allowPrivateEndpoint: options.allowPrivateEndpoint,
++    privateHosts: options.privateHosts,
++  };
+   const endpoint = await assertSafeRemoteUrl(
+     options.endpoint,
+     options.resolveHostname ?? resolveHostname,
+@@ -472,7 +496,10 @@ export class RemoteMcpSessionCache {
+   }
+ 
+   private async connectSession(key: string, options: RemoteMcpOptions): Promise<ScopedMcpSession> {
+-    const policy = { allowPrivateEndpoint: options.allowPrivateEndpoint };
++    const policy = {
++      allowPrivateEndpoint: options.allowPrivateEndpoint,
++      privateHosts: options.privateHosts,
++    };
+     const endpoint = await assertSafeRemoteUrl(
+       options.endpoint,
+       options.resolveHostname ?? resolveHostname,
+@@ -564,6 +591,7 @@ function remoteMcpSessionKey(options: RemoteMcpOptions & { sessionScope: string
+     options.sessionScope,
+     options.endpoint,
+     options.allowPrivateEndpoint === true,
++    options.privateHosts,
+     options.elicitation === true,
+     credentialDigest(JSON.stringify(options.headers ?? {})),
+   ]);
+@@ -634,7 +662,8 @@ async function inspectSafeRemoteUrl(
+       settingHint ? `Connector URL must use HTTPS.${settingHint}` : "Connector URL must use HTTPS",
+     );
+   }
+-  if (privateHost && !allowPrivate) {
++  const listed = url.protocol === "https:" && isListedPrivateHost(hostname, policy);
++  if (privateHost && !allowPrivate && !listed) {
+     throw egressRefused(
+       hostname,
+       new ConnectionSetupError(
+@@ -647,7 +676,7 @@ async function inspectSafeRemoteUrl(
+   }
+   const addresses = literal ?? (await resolve(hostname));
+   try {
+-    assertAllowedAddresses(addresses, policy);
++    assertAllowedAddresses(addresses, hostname, policy);
+   } catch (error) {
+     throw egressRefused(hostname, error);
+   }
+@@ -883,7 +912,11 @@ function assertSafeRemoteAddresses(
+     assertLoopbackAddresses(addresses);
+     return;
+   }
+-  assertAllowedAddresses(addresses, policy);
++  assertAllowedAddresses(addresses, hostname, policy);
++}
++
++function isListedPrivateHost(hostname: string, policy: RemoteUrlPolicy): boolean {
++  return policy.privateHosts?.includes(hostname) === true;
+ }
+ 
+ /** Reserved local names (localhost, .local, .internal, Docker Desktop) and non-public literals. */
+@@ -901,11 +934,26 @@ function assertLoopbackAddresses(addresses: ResolvedAddress[]): void {
+   }
+ }
+ 
+-function assertAllowedAddresses(addresses: ResolvedAddress[], policy: RemoteUrlPolicy): void {
++function assertAllowedAddresses(
++  addresses: ResolvedAddress[],
++  hostname: string,
++  policy: RemoteUrlPolicy,
++): void {
+   if (policy.allowPrivateEndpoint === true) {
+     assertUnmixedAddresses(addresses);
+     return;
+   }
++  // A listed host passes when every answer is on a private network. Any other mix of answers
++  // gets the public check, which refuses private, loopback, link-local and metadata ones.
++  if (
++    isListedPrivateHost(hostname, policy) &&
++    addresses.length > 0 &&
++    addresses.every(
++      ({ address }) => isPrivateNetworkAddress(address) && !isLoopbackAddress(address),
++    )
++  ) {
++    return;
++  }
+   assertPublicAddresses(addresses);
+ }
+ 
+diff --git a/packages/adapters/src/runs/assembly/run-runtime.ts b/packages/adapters/src/runs/assembly/run-runtime.ts
+index dcd4144..b915f0d 100644
+--- a/packages/adapters/src/runs/assembly/run-runtime.ts
++++ b/packages/adapters/src/runs/assembly/run-runtime.ts
+@@ -47,6 +47,7 @@ import {
+   McpOAuthDefaultClientSettings,
+   parseMcpOAuthDefaultClients,
+ } from "../../mcp/mcp-oauth-default-clients.js";
++import { parsePrivateHosts } from "../../mcp/remote-mcp.js";
+ import { reconcileMediaVideos } from "../../media/media-video-poll.js";
+ import { createMessagingContextLoader } from "../../messaging/messaging-context.js";
+ import { MessagingDelivery } from "../../messaging/messaging-delivery.js";
+@@ -114,6 +115,8 @@ export interface RunRuntimeEnv extends PipedreamEnvironmentValues, DigitalOceanE
+   mcpStdioAllowedCommands: string[];
+   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
+   mcpAllowPrivateEndpoint: boolean;
++  /** `MCP_PRIVATE_HOSTS`, parsed. */
++  mcpPrivateHosts?: readonly string[];
+   /** Clients registered for every user, keyed by authorization server (MCP_OAUTH_DEFAULT_CLIENTS). */
+   mcpOAuthDefaultClients: McpOAuthDefaultClients;
+   deploymentLabs: LabFeature[];
+@@ -152,6 +155,9 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
+       .filter(Boolean),
+     mcpStdio: mcpStdioOptionsFromEnv(source),
+     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
++    mcpPrivateHosts: source.MCP_PRIVATE_HOSTS
++      ? parsePrivateHosts(source.MCP_PRIVATE_HOSTS)
++      : undefined,
+     mcpOAuthDefaultClients: parseMcpOAuthDefaultClients(source.MCP_OAUTH_DEFAULT_CLIENTS),
+     pipedreamClientId: source.PIPEDREAM_CLIENT_ID,
+     pipedreamClientSecret: source.PIPEDREAM_CLIENT_SECRET,
+@@ -202,6 +208,7 @@ export function createConnectorRuntime(
+     env.mcpAllowPrivateEndpoint,
+     deps.jobs,
+     mcpOAuthDefaults,
++    env.mcpPrivateHosts,
+   );
+   const mcp = new McpConnector(
+     prisma,
+@@ -213,6 +220,7 @@ export function createConnectorRuntime(
+       network,
+       events: deps.events,
+       allowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
++      privateHosts: env.mcpPrivateHosts,
+     },
+     mcpOAuth,
+   );
+@@ -222,6 +230,7 @@ export function createConnectorRuntime(
+     mcpOAuth,
+     network,
+     env.mcpAllowPrivateEndpoint,
++    env.mcpPrivateHosts,
+   );
+   const pipedreamConfig = pipedreamConfigFromEnv(env);
+   const pipedream =
+@@ -236,6 +245,7 @@ export function createConnectorRuntime(
+     secrets,
+     network,
+     env.mcpAllowPrivateEndpoint,
++    env.mcpPrivateHosts,
+   );
+   const integrationSettings = new IntegrationProviderSettings(prisma, secrets, env.encryptionKey, {
+     composio:
+@@ -284,6 +294,7 @@ type SetByRunRuntime =
+   | "listConnectedPlugins"
+   | "secrets"
+   | "mcpAllowPrivateEndpoint"
++  | "mcpPrivateHosts"
+   | "deploymentModelKey"
+   | "deploymentModelConfigured"
+   | "dataDir"
+@@ -384,6 +395,7 @@ export function createRunRuntime(
+       process.env.TYPESAFE_API_KEY ?? "",
+     ].filter(Boolean),
+     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
++    mcpPrivateHosts: env.mcpPrivateHosts,
+     deploymentModelKey: env.deploymentModelKey,
+     deploymentModelConfigured: env.deploymentModelConfigured,
+     dataDir: env.dataDir,
+diff --git a/packages/adapters/src/runs/executor/executor-deps.ts b/packages/adapters/src/runs/executor/executor-deps.ts
+index ce0c82a..38b6e17 100644
+--- a/packages/adapters/src/runs/executor/executor-deps.ts
++++ b/packages/adapters/src/runs/executor/executor-deps.ts
+@@ -117,6 +117,7 @@ export interface ExecutorDeps {
+   secretHttp?: RemoteTransportDependencies;
+   /** Allow RFC1918 / Docker-network MCP URLs when the operator enabled the escape. */
+   mcpAllowPrivateEndpoint?: boolean;
++  mcpPrivateHosts?: readonly string[];
+   /** Remote cloud coding agents. Null/omit means tools stay uninjected. */
+   cloudAgent?: CloudAgentConnection | null;
+   /** Environments users connected themselves; a run uses its user's before the deployment's. */
