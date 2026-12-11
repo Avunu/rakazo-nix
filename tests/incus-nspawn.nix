@@ -126,8 +126,6 @@ let
 
       globalTimeout = timeout;
       testScript = ''
-        import shlex
-
         REF = "${helpers.ref}"
         IMAGE = "${image}"
         NODE = "${pkgs.nodejs_24}/bin/node"
@@ -163,7 +161,7 @@ let
                 host.wait_until_succeeds(inside(f"systemctl is-active {unit}"), timeout=timeout)
 
 
-        machine = Container()
+        stack = Container()
         ${builtins.readFile ./support/incus-scenario.py}
 
         with subtest("the app container is set up as docs/production/computers.md says"):

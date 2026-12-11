@@ -68,6 +68,9 @@ let
         WORLD = ${builtins.toJSON (lib.attrNames helpers.world)}
         IMAGE_NOTE = "${note}"
         SCREEN_API = ${if screen then "True" else "False"}
+        stack = machine
+
+
         def sh(cmd, timeout=900):
             return machine.succeed(cmd, timeout=timeout)
         ${builtins.readFile ./support/incus-scenario.py}

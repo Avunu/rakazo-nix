@@ -1,5 +1,6 @@
 # The scenario both Incus computer tests run (tests/incus-computers.nix, tests/incus-nspawn.nix).
-# The test script defines `sh(cmd, timeout)`, which runs a command as root where rakazo runs, and
+# The test script defines `stack` (the machine rakazo runs on: start, wait_for_unit)
+# and `sh(cmd, timeout)`, which runs a command as root where rakazo runs, and
 # these values: REF, IMAGE (a docker archive), EXEC and NODE (upstream's provider code as a
 # program), WORLD (list of addresses), IMAGE_NOTE, SCREEN_API (whether the image runs a real
 # desktop, so the API can start a screen).
@@ -57,13 +58,13 @@ def bot_sh(instance, bot, script, timeout=900):
     return json.loads(lines[-1][len("RESULT ") :])
 
 
-machine.start()
-machine.wait_for_unit("multi-user.target", timeout=900)
+stack.start()
+stack.wait_for_unit("multi-user.target", timeout=900)
 for unit in ["incus", "incus-preseed", "docker-registry", "rakazo-incus-setup"]:
-    machine.wait_for_unit(f"{unit}.service", timeout=600)
-machine.wait_for_unit("rakazo-migrate.service", timeout=900)
+    stack.wait_for_unit(f"{unit}.service", timeout=600)
+stack.wait_for_unit("rakazo-migrate.service", timeout=900)
 for unit in ["rakazo-api", "rakazo-worker", "rakazo-web"]:
-    machine.wait_for_unit(f"{unit}.service", timeout=900)
+    stack.wait_for_unit(f"{unit}.service", timeout=900)
 
 note(IMAGE_NOTE)
 sh(f"skopeo copy docker-archive:{IMAGE} docker://{REF}", timeout=1800)
@@ -140,12 +141,12 @@ with subtest("a command runs in the computer through upstream's provider, as uid
 with subtest("the screen port answers from the host, and from nowhere else"):
     address = [a["address"] for a in first["state"]["network"]["eth0"]["addresses"] if a["family"] == "inet"][0]
     assert address.startswith("10.77.0.")
-    sh(f"curl -sS -m 30 -o /dev/null http://{address}:6100/ || curl -sS -m 30 -o /dev/null -w '%{{http_code}}' http://{address}:6100/ | grep -E '^[0-9]+$'")
     if SCREEN_API:
         screen = rpc("computer/screenUrl", {"botId": bot_id})
         note(f"screen: {screen}")
         assert screen["url"], screen
         sh(f"curl -sS -m 60 -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(screen['url'])} | grep -E '^(200|101|30[0-9]|40[1-9])'")
+    sh(f"curl -sS -m 30 -o /dev/null http://{address}:6100/")
     # Another computer's port, or anything else on it, is refused by the ACL.
     sh(f"! curl -sS -m 5 -o /dev/null http://{address}:6200/")
 
