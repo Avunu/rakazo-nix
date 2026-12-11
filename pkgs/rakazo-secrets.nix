@@ -1,4 +1,5 @@
 {
+  lib,
   writeShellApplication,
   coreutils,
   gnugrep,
@@ -99,4 +100,5 @@ writeShellApplication {
     [[ $(value POSTGRES_APP_PASSWORD) =~ ^[A-Za-z0-9._~-]+$ ]] ||
       die "POSTGRES_APP_PASSWORD in $file has characters that break the database URL; use hex"
   '';
+  meta.license = lib.licenses.mit;
 }

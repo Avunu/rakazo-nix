@@ -1,4 +1,5 @@
 {
+  lib,
   writeShellApplication,
   coreutils,
   curl,
@@ -291,4 +292,5 @@ writeShellApplication {
     After rebuilding, 'sudo nixos-rebuild switch --rollback' returns to the old version.
     EOF
   '';
+  meta.license = lib.licenses.mit;
 }

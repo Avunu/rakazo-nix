@@ -1,4 +1,5 @@
 {
+  lib,
   writeShellApplication,
   coreutils,
   curl,
@@ -283,4 +284,5 @@ writeShellApplication {
     check_beeper_desktop
     check_beeper
   '';
+  meta.license = lib.licenses.mit;
 }

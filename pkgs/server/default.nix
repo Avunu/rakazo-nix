@@ -171,4 +171,6 @@ stdenv.mkDerivation {
   passthru = {
     inherit pruned kept plan;
   };
+
+  meta.license = lib.licenses.asl20;
 }

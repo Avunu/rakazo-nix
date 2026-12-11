@@ -8,8 +8,9 @@
 # whole content of the systemd credential of that name (a PEM key, say, which a line of an
 # env file cannot hold), and wins over both. --database-url sets DATABASE_URL, unless it is
 # set already, to TEMPLATE with `{password}` replaced by FILE's POSTGRES_APP_PASSWORD.
-{ writeShellApplication }:
+{ lib, writeShellApplication }:
 writeShellApplication {
+  meta.license = lib.licenses.mit;
   name = "rakazo-env";
   text = ''
     names=$1 file=$2

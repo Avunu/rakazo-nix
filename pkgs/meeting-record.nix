@@ -203,5 +203,8 @@ symlinkJoin {
     mkdir -p $out/share/noctalia-plugins
     cp -r ${../noctalia-plugins/meeting-recorder} $out/share/noctalia-plugins/meeting-recorder
   '';
-  meta.mainProgram = "meeting-record";
+  meta = {
+    mainProgram = "meeting-record";
+    license = lib.licenses.mit;
+  };
 }
