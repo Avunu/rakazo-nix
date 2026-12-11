@@ -7,7 +7,8 @@ computers.
 ## Done
 
 - Native module: PostgreSQL 16, the secrets check, the owner password step, the migration unit, the
-  API, worker, web UI and supervisor, and `rakazo.target` (`modules/nixos.nix`).
+  API, worker, web UI and supervisor, and `rakazo.target` (`modules/nixos.nix`,
+  `modules/server/docker.nix`).
 - The server is built from the pinned pnpm lock (`pkgs/server/default.nix`).
 - The bot computer image is pinned by digest in `image-lock.json` and loaded by `rakazo-computer-image`.
 - `rakazo-check` checks Docker, the secrets file, the units, health, the computer image, backups and
@@ -22,7 +23,7 @@ computers.
   `node_modules`, the tarball store paths pnpm records are dropped, and declaration files,
   dependency source maps, the browser bundle's maps, `docs/` and `examples/` are removed. The
   server bundles keep their source maps for `--enable-source-maps`.
-- Checks in `flake.nix`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `compose-drift`
+- Checks in `tests/`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `compose-drift`
   with `compose-drift-detects`, the bridge and meeting tests, and the VM tests `computer-isolation`
   and `native-stack`. `native-stack` boots the whole stack, runs `rakazo-check` against live systemd,
   and fails on any asset-archive write error.
@@ -36,8 +37,8 @@ computers.
    mode is the default, and it needs a web server that can join the bot networks.
 4. **Personal CLI model providers.** Upstream blocks them only inside containers, so they are not
    blocked on this native install.
-5. **Upstream drift.** The manifest matches the pinned commit. The next pin move needs manifest
-   changes, and the drift check lists them.
+5. **Upstream drift.** The manifest matches the pinned release. A pin move that needs manifest
+   changes is refused, and the drift check lists them.
 6. **Known code problems, not fixed here:**
    - `rakazo.target` has no `After=` on its services, so it can report active before they are healthy.
    - The `rakazo-check` image check looks the image up by name only. It does not compare digests.
