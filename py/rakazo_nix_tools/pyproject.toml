@@ -1,0 +1,30 @@
+# rakazo-nix-tools: the console script `rakazo-nix`. The commit and pull request policy
+# is python-devops-nix's standards-core, which package.nix supplies from the flake input,
+# so no commit of it is named here.
+[build-system]
+requires = ["flit_core >=3.4,<5"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "rakazo-nix-tools"
+version = "0.0.0"
+description = "rakazo-nix's repository tools: the commit and pull request policy"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["standards-core"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+rakazo-nix = "rakazo_nix_tools.cli:main"
+
+[project.urls]
+Source = "https://github.com/Avunu/rakazo-nix/tree/main/py/rakazo_nix_tools"
+
+[tool.flit.module]
+name = "rakazo_nix_tools"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

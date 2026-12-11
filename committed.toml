@@ -1,0 +1,116 @@
+# rakazo-nix's commit rules, checked by `committed` in the pr-policy workflow
+# (.github/workflows/pr-policy.yml: `rakazo-nix policy --pr --major-free`).
+# Conventional commits: `fix:` makes a patch release, `feat:` a minor one. The
+# pr-policy check refuses `!` and BREAKING CHANGE: a major release is a
+# deliberate `Release-As: <N>.0.0` footer.
+#
+# A scope is optional. This list is python-devops-nix's shared one, which
+# checks.shared-config wants in full, plus the parts of this repository.
+style = "conventional"
+allowed_types = [
+  "build",
+  "chore",
+  "ci",
+  "docs",
+  "feat",
+  "fix",
+  "perf",
+  "refactor",
+  "revert",
+  "style",
+  "test",
+  "deprecate",
+]
+# A scope is optional; when there is one it names a part of the product. This is the
+# one list for both products: every scope frappe-nix and odoo-nix have used, and the
+# ones this repository's commits use, so a scope one repository coins is not refused
+# in the other. A product's copy lists every scope here and may add its own: the
+# check compares this list as a set, not whole. `deps` is Dependabot's and `main` is
+# release-please's (`chore(main): release X.Y.Z`). committed compares the text
+# between the parentheses whole, so a commit that names two areas
+# (`fix(nixos,runtime): ...`) needs that pair listed as written.
+allowed_scopes = [
+  "addons",
+  "api",
+  "app-mode",
+  "app-standards",
+  "app-tools",
+  "apps",
+  "apps-report",
+  "assets",
+  "backup-fetch",
+  "backups",
+  "banner",
+  "beeper",
+  "bench",
+  "bench-get-app",
+  "bench-update",
+  "build",
+  "ci",
+  "cli",
+  "connectors",
+  "containers",
+  "conventions",
+  "deps",
+  "desktop",
+  "dev",
+  "dev_mailcatch",
+  "devenv",
+  "devguard",
+  "docs",
+  "flake",
+  "frappe-test",
+  "gate",
+  "incus",
+  "init",
+  "journald",
+  "lock",
+  "mailpit",
+  "main",
+  "meetings",
+  "migrate",
+  "module",
+  "nixos",
+  "nixos,runtime",
+  "node",
+  "node-locks",
+  "node-verify",
+  "oca_sources",
+  "odoo-ls",
+  "overrides",
+  "patches",
+  "policy",
+  "ports",
+  "presets",
+  "provision",
+  "python",
+  "ratchet",
+  "release",
+  "relock",
+  "restore",
+  "runtime",
+  "scaffold",
+  "scripts",
+  "secrets",
+  "server",
+  "shell",
+  "sources",
+  "standards",
+  "submodules",
+  "sync",
+  "templates",
+  "tests",
+  "tooling",
+  "tui",
+  "update",
+  "web",
+  "worker",
+]
+subject_length = 100
+line_length = 0
+subject_capitalized = false
+subject_not_punctuated = true
+imperative_subject = false
+no_wip = true
+no_fixup = true
+merge_commit = false

@@ -38,7 +38,10 @@ def interpolate(text, overrides):
             if text[j] == "}":
                 depth -= 1
             j += 1
-        name, op, rest = re.match(r"(\w+)(:-|:\?)?(.*)$", text[i + 2 : j - 1], re.S).groups()
+        reference = re.match(r"(\w+)(:-|:\?)?(.*)$", text[i + 2 : j - 1], re.DOTALL)
+        if reference is None:
+            raise ValueError(f"not a variable reference: {text[i:j]}")
+        name, op, rest = reference.groups()
         if op == ":?":
             raise Required(name)
         value = overrides.get(name)
@@ -171,8 +174,12 @@ def normalize(compose, manifest, refs, overrides):
             "securityOptions": as_list(svc.get("security_opt")),
             "capDrop": as_list(svc.get("cap_drop")),
             # Upstream writes these with ${VAR:-default}; the manifest records the default.
-            "pidsLimit": None if "pids_limit" not in svc else interpolate(str(svc["pids_limit"]), overrides),
-            "memLimit": None if "mem_limit" not in svc else interpolate(str(svc["mem_limit"]), overrides),
+            "pidsLimit": None
+            if "pids_limit" not in svc
+            else interpolate(str(svc["pids_limit"]), overrides),
+            "memLimit": None
+            if "mem_limit" not in svc
+            else interpolate(str(svc["mem_limit"]), overrides),
         }
     top = {
         "volumes": sorted(declared),
@@ -214,9 +221,13 @@ def diff_value(path, mine, theirs, report):
     if isinstance(mine, dict) and isinstance(theirs, dict):
         for key in sorted(set(mine) | set(theirs)):
             if key not in theirs:
-                report(f"{path}.{key}: the manifest has {show(mine[key])}, upstream doesn't")
+                report(
+                    f"{path}.{key}: the manifest has {show(mine[key])}, upstream doesn't"
+                )
             elif key not in mine:
-                report(f"{path}.{key}: upstream has {show(theirs[key])}, the manifest doesn't")
+                report(
+                    f"{path}.{key}: upstream has {show(theirs[key])}, the manifest doesn't"
+                )
             else:
                 diff_value(f"{path}.{key}", mine[key], theirs[key], report)
         return
@@ -238,7 +249,7 @@ def main():
         return lambda line: problems.setdefault(group, []).append(line)
 
     images = lock["images"]
-    refs = {k: f'{v["name"]}:{v["tag"]}' for k, v in images.items()}
+    refs = {k: f"{v['name']}:{v['tag']}" for k, v in images.items()}
     refs["postgres"] += "@" + images["postgres"]["digest"]
     overrides = {
         "RAKAZO_IMAGE_TAG": images["app"]["tag"],
@@ -255,11 +266,15 @@ def main():
 
     services, skipped, top = normalize(compose, manifest, refs, overrides)
 
-    mine_services = {k: v for k, v in manifest.items() if k not in ("ignored", "topLevel")}
+    mine_services = {
+        k: v for k, v in manifest.items() if k not in ("ignored", "topLevel")
+    }
     for name in sorted(set(services) | set(mine_services)):
         report = problem(name)
         if name not in mine_services:
-            report("new upstream service; add it to the manifest (or to `ignored`, with the reason)")
+            report(
+                "new upstream service; add it to the manifest (or to `ignored`, with the reason)"
+            )
             report(f"upstream says: {show(services[name])}")
             continue
         if name not in services:
@@ -290,18 +305,24 @@ def main():
         else:
             diff_value("shape", {**mine_ignored[name]}, skipped[name], report)
 
-    diff_value("compose top level", manifest["topLevel"], top, problem("compose top level"))
+    diff_value(
+        "compose top level", manifest["topLevel"], top, problem("compose top level")
+    )
 
     drift = {group: lines for group, lines in problems.items() if lines}
     if not drift:
         print("compose-drift: the manifest matches upstream's Compose file")
         return 0
-    print("compose-drift: upstream's Compose file at the pinned commit differs from lib/manifest.nix\n")
+    print(
+        "compose-drift: upstream's Compose file at the pinned commit differs from lib/manifest.nix\n"
+    )
     for group, lines in drift.items():
         print(group)
         for line in lines:
             print(f"  {line}")
-    print("\nUpdate lib/manifest.nix (and the module if a new field needs wiring), then run again.")
+    print(
+        "\nUpdate lib/manifest.nix (and the module if a new field needs wiring), then run again."
+    )
     return 1
 
 

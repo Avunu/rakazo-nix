@@ -1,0 +1,52 @@
+version: 2
+
+# Commit prefix `fix(deps)`: what these bumps move is what a host builds Rakazo from, so
+# each one ships as a patch release. Every ecosystem waits seven days after a release
+# before proposing it (python-devops-nix docs/conventions.md, Dependabot); security
+# updates are not held back.
+#
+# The upstream Rakazo input is not Dependabot's to move, in a group or alone. Its
+# migrations are one-way, and moving it takes more than the lock: flake.nix and
+# image-lock.json name the same pin, and update-hooks/ follow it. `rakazo-update` does
+# all of that (.github/workflows/upstream-update.yml), and a person merges it.
+updates:
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "fix(deps)"
+    ignore:
+      - dependency-name: rakazo
+    groups:
+      nix:
+        patterns: ["*"]
+
+  # The hook revs in .pre-commit-config.yaml.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      pre-commit-hooks:
+        patterns: ["*"]
+
+  # The actions and reusable workflows .github/workflows pins. Reviewed by a person:
+  # they run in jobs that can write to this repository.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      github-actions:
+        patterns: ["*"]

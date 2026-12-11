@@ -1,0 +1,52 @@
+---
+title: Architecture
+description: The systemd units rakazo-nix runs, how secrets reach them, how bot computers are kept off the host's network, and what pins the upstream source.
+order: 3
+tags: [reference, architecture, security]
+updated: 2026-12-11
+---
+
+## The units
+
+`rakazo.target` starts and stops the stack. Everything listens on loopback only.
+
+| Unit | When | What it does |
+| --- | --- | --- |
+| `postgresql.service` | boot | PostgreSQL on 127.0.0.1 and ::1, with database `rakazo` and owner role `rakazo`. |
+| `rakazo-secrets-valid` | each stack start | Runs `rakazo-secrets validate` on the secrets file. Changes nothing. |
+| `rakazo-db-password` | each stack start | Sets the owner's password from the secrets file, as `postgres`. |
+| `rakazo-migrate` | each stack start | Applies migrations as the owner and creates or updates the `rakazo_app` login. |
+| `rakazo-api` | after the migration | The API, on `apiPort` (3100). |
+| `rakazo-worker` | after the migration | The background worker. |
+| `rakazo-web` | after the API | The web UI, on `webPort` (5173). It proxies to the API. |
+| `rakazo-supervisor` | Docker computers | Starts bot computers as Docker containers, on 127.0.0.1:7091. |
+| `rakazo-computer-image` | Docker computers | Loads the pinned bot computer image from the store into Docker, also after a prune. |
+| `rakazo-computer-firewall` | with `computer.network.isolate` | Loads the nftables table that keeps bot computers off this host and private networks. |
+| `rakazo-tcp-mitigation` | with `hostTcpMitigation` | Drops inbound IPv4 TCP packets that carry IP options (CVE-2026-98432). |
+| `rakazo-backup` | daily timer | Backs up the database and app data. |
+
+Two helpers run inside units: `rakazo-env` passes each service only the secrets it reads, and `rakazo-wait-http` waits for a service's health URL.
+
+## Secrets
+
+`lib/manifest.nix` lists the variables each service reads. `rakazo-env` passes a unit only those names from the secrets file, and a name that no service lists reaches no unit. So only the migration unit gets the owner's database login, and the worker never sees `BETTER_AUTH_SECRET`. The file itself must be root-owned and unreadable to others; if it is not, or a secret is missing or inconsistent, the units that need it do not start.
+
+## App data
+
+Bot homes, uploaded files and sessions live in `<stateDir>/appdata`, owned by the `rakazo` user with mode 0700. Each Docker bot computer sees only its own `homes/<bot>`. Recent builds' hashed web assets are kept in `<stateDir>/webassets`, so open tabs keep working after a deploy.
+
+## Bot network isolation
+
+Bots run a real browser and decide what to open, so a page or message could talk one into reaching for other things on your network. With `computer.network.isolate`, Docker gives every bot network a range from `computer.network.pool`, and `rakazo-computer-firewall` drops new connections from that range to the host and to every private range, tailnets and link-local included. DNS on port 53 stays allowed.
+
+Bot screens are the exception: the supervisor publishes them on 127.0.0.1, because the web server is a host process and cannot join the Docker networks. Any process on the host can reach those ports.
+
+For Incus computers, see [Computers](../production/computers.md).
+
+## The pin
+
+`flake.nix`, `flake.lock` and `image-lock.json` name one upstream commit; the module refuses to build if they disagree. The server is built from that commit's pnpm lock, with the patches in `patches/` applied, and PostgreSQL comes from nixpkgs. The bot computer image is the only image fetched, by digest, when the system is built, so a failed download never touches the running stack. Only [`rakazo-update`](operations.md#upgrade) moves the pin.
+
+`lib/manifest.nix` also records the environment each upstream service reads, taken from upstream's Compose file. A check fails when upstream's file says something else, so a changed variable or service is noticed before it ships.
+
+The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL`, `RAKAZO_LOOPBACK_HOST` and `RAKAZO_UPDATER_URL` are not set. Upstream blocks its personal local CLI model providers only inside containers, so they are not blocked on a native install.

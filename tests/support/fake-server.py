@@ -33,17 +33,19 @@ class Handler(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.do_GET()
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 
 kind, _, where = listen.partition(":")
 if kind == "unix":
+
     class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
 
     Server(where, Handler).serve_forever()
 else:
+
     class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         daemon_threads = True
         allow_reuse_address = True

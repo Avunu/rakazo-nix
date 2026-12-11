@@ -1,0 +1,11 @@
+# Ruff's defaults, with python-devops-nix's floor (checks.shared-config compares it).
+target-version = "py311"
+
+# Not linted yet: Python that predates this configuration. Delete each line in the
+# change that makes its files pass `ruff check` and `ruff format --check`.
+extend-exclude = [
+  "pkgs/beeper-bridge",
+  "pkgs/meeting-notify.py",
+  "pkgs/meeting-transcribe.py",
+  "pkgs/server/prune-lock.py",
+]

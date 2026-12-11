@@ -1,0 +1,3 @@
+# The label of the organisation's self-hosted runners.
+self-hosted-runner:
+  labels: [nixos]

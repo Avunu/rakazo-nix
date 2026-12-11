@@ -23,10 +23,16 @@ computers.
   `node_modules`, the tarball store paths pnpm records are dropped, and declaration files,
   dependency source maps, the browser bundle's maps, `docs/` and `examples/` are removed. The
   server bundles keep their source maps for `--enable-source-maps`.
-- Checks in `tests/`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `compose-drift`
-  with `compose-drift-detects`, the bridge and meeting tests, and the VM tests `computer-isolation`
-  and `native-stack`. `native-stack` boots the whole stack, runs `rakazo-check` against live systemd,
-  and fails on any asset-archive write error.
+- Checks in `tests/`: `eval`, `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `upstream-update`,
+  `compose-drift` with `compose-drift-detects`, the bridge and meeting tests, and the VM tests
+  `computer-isolation` and `native-stack`. `native-stack` boots the whole stack, runs
+  `rakazo-check` against live systemd, and fails on any asset-archive write error.
+- Repository tooling, as the sibling projects have it: checks `nix-lint`, `shared-config`,
+  `ci-pins`, `dependabot`, `check-names`, `workflows` and `options-doc`; `nix fmt`, a dev shell and
+  prek hooks; the `check`, `pr-policy`, `autofix`, `docs`, `dependabot-auto-merge`,
+  `upstream-update` and `release` workflows; release-please from `1.0.0`; Dependabot without the
+  upstream input; `rakazo-nix policy` on python-devops-nix's standards-core.
+- Documentation in `docs/`.
 
 ## Not done or not verified
 
@@ -49,6 +55,11 @@ computers.
 8. **Meeting transcription.** The Whisper model is not pinned to a revision (`pkgs/meeting-transcribe.*`).
 9. **Kernel fix.** Once the host runs a kernel with the CVE fix, the TCP mitigation can go. That
    depends on nixpkgs.
+10. **CI has not run on GitHub.** The workflows pass actionlint and zizmor, and the upstream update
+    script is tested with a fake `gh`. Runners, the App secrets, rulesets and the entry in the
+    documentation site's registry are not set up (docs/reference/releases.md).
+11. **Lint left out.** `ruff.toml` excludes the Beeper bridge, the meeting programs and
+    `pkgs/server/prune-lock.py`; `statix.toml` disables `manual_inherit_from`. Each says what removes it.
 
 ## Decisions for a person
 
@@ -56,4 +67,4 @@ computers.
   the web server to join the bot networks).
 - Whether personal CLI model providers should stay available on native installs (item 4).
 - Whether to pin the Whisper model revision now.
-- Ownership and hosting of the public repo. The publish location is not decided.
+- When to make the repository public.

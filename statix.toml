@@ -1,0 +1,5 @@
+# repeated_keys: python-devops-nix's setting, for dotted keys that each carry a comment.
+# manual_inherit_from: not adopted yet. Remove it once modules/server/docker.nix,
+# modules/desktop/connectors.nix and tests/native-stack.nix use `inherit (x) a;`, and
+# then let checks.nix-lint compare this file with the base's again (parts/checks.nix).
+disabled = ["repeated_keys", "manual_inherit_from"]
