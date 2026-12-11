@@ -6,15 +6,17 @@ computers.
 
 ## Done
 
-- Native module: PostgreSQL 16, the secrets check, the owner password step, the migration unit, the
-  API, worker, web UI and supervisor, and `rakazo.target` (`modules/nixos.nix`,
-  `modules/server/docker.nix`).
+- Native module: PostgreSQL 18 with a passwordless owner, the secrets check, the migration unit (a
+  verified snapshot first, rolled back on failure), the API, worker, web UI and supervisor, users
+  `rakazo`, `rakazo-web` and `rakazo-migrate`, hardened units, a worker health timer, signups off with
+  a first-account link, `publicUrl` and a Cloudflare tunnel, and `rakazo.target` (`modules/nixos.nix`,
+  `modules/server/`). Tested by `native-stack` and `server-upgrade`.
 - The server is built from the pinned pnpm lock (`pkgs/server/default.nix`).
 - The bot computer image is pinned by digest in `image-lock.json` and loaded by `rakazo-computer-image`.
-- `rakazo-check` checks Docker, the secrets file, the units, health, the computer image, backups and
-  Beeper.
+- `rakazo-check` checks Docker, the secrets file, the units (and the worker health timer and Incus
+  setup), health, the computer image, backups and Beeper.
 - `rakazo-secrets validate` runs before the units that read the secrets file. `generate` fills in
-  missing secrets and writes the database URLs for `127.0.0.1:5432`.
+  missing secrets.
 - Daily backup: a custom-format database dump and an app data archive, with checksums.
 - Bot screens are published on loopback (`SANDBOX_SCREEN_NETWORK=published`), a deliberate change
   from upstream's isolated mode.
@@ -32,6 +34,14 @@ computers.
   prek hooks; the `check`, `pr-policy`, `autofix`, `docs`, `dependabot-auto-merge`,
   `upstream-update` and `release` workflows; release-please from `1.0.0`; Dependabot without the
   upstream input; `rakazo-nix policy` on python-devops-nix's standards-core.
+- Bot computers on Incus (`modules/incus.nix`: restricted project, ACL, home mount), tested through the
+  API with `incus-computers` and `incus-nspawn`; the `.real` variants use the published image and are
+  not checks.
+- Carried patches: `MCP_PRIVATE_HOSTS` and the Incus home mount (`patches/`), each with unit, VM and
+  upstream-suite tests (`patches-*`). `connectors.privateHosts` sets the first.
+- Desktop: the desktop app and command-line client (`pins/desktop.json`), and the Beeper connector
+  published on a tailnet by `connectors.beeper.tailscale`.
+- A development workspace: `templates/workspace` and `flakeModules.default` (Node, pnpm, PostgreSQL 18).
 - Documentation in `docs/`.
 
 ## Not done or not verified
@@ -58,8 +68,11 @@ computers.
 10. **CI has not run on GitHub.** The workflows pass actionlint and zizmor, and the upstream update
     script is tested with a fake `gh`. Runners, the App secrets, rulesets and the entry in the
     documentation site's registry are not set up (docs/reference/releases.md).
-11. **Lint left out.** `ruff.toml` excludes the Beeper bridge, the meeting programs and
-    `pkgs/server/prune-lock.py`; `statix.toml` disables `manual_inherit_from`. Each says what removes it.
+11. **Upgrading PostgreSQL 16.** PostgreSQL 18 uses a new data directory, so a host that moves from 16
+    needs a dump and restore (docs/production/server.md).
+12. **Not run for real.** A Cloudflare tunnel, a real tailnet, Wayland and deep links in the desktop
+    app, the worker's idle-sleep job on Incus, and a node reboot or ZFS quota under the Incus home
+    mount. `ty` still reports findings in the Beeper bridge.
 
 ## Decisions for a person
 

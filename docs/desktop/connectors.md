@@ -90,5 +90,5 @@ at all.
 
 Under **Integrations**, add an MCP server with the URL
 `https://workstation.example.ts.net:8443/mcp` and, as its token, the bridge key
-(`sudo cat /run/agenix/beeper-bridge-key`). That key opens only the bridge; it is not your
+(the contents of its `keyFile`). That key opens only the bridge; it is not your
 Beeper token.

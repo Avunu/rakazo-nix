@@ -81,7 +81,9 @@ def main(lock_path, out, roots):
                 if target is None:
                     continue
                 if target not in importers:
-                    sys.exit(f"prune-lock: {importer} links {target}, which the lock does not list")
+                    sys.exit(
+                        f"prune-lock: {importer} links {target}, which the lock does not list"
+                    )
                 if target not in kept:
                     kept.add(target)
                     queue.append(target)
@@ -108,7 +110,9 @@ def main(lock_path, out, roots):
                 if candidate is not None:
                     stack.extend(index.get(base(candidate), []))
 
-    pruned = {k: v for k, v in lock.items() if k not in ("importers", "packages", "snapshots")}
+    pruned = {
+        k: v for k, v in lock.items() if k not in ("importers", "packages", "snapshots")
+    }
     pruned["importers"] = {k: v for k, v in importers.items() if k in kept}
     reached_packages = {base(k) for k in reached}
     pruned["packages"] = {k: v for k, v in packages.items() if k in reached_packages}

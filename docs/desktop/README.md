@@ -18,9 +18,9 @@ module on the same host, and starts no server.
 | --- | --- |
 | `desktop.enable` | Upstream's desktop app, `rakazo-desktop` |
 | `cli.enable` | Upstream's command-line client, `@rakazo/cli` |
-| `connectors.beeper.enable` | The read-only Beeper bridge |
+| `connectors.beeper.enable` | The read-only Beeper bridge: [Beeper](beeper.md) |
 | `connectors.beeper.tailscale.enable` | Publishes the bridge to your tailnet: [connectors](connectors.md) |
-| `meetings.enable` | Local meeting recording and transcription |
+| `meetings.enable` | Local meeting recording and transcription: [Meetings](meetings.md) |
 
 Both come from the release that `image-lock.json` names. The desktop app is x86_64-linux
 only.

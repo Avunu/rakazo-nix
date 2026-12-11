@@ -42,6 +42,5 @@ in
   };
 
   config.environment.systemPackages =
-    lib.optional cfg.desktop.enable cfg.desktop.package
-    ++ lib.optional cfg.cli.enable cfg.cli.package;
+    lib.optional cfg.desktop.enable cfg.desktop.package ++ lib.optional cfg.cli.enable cfg.cli.package;
 }

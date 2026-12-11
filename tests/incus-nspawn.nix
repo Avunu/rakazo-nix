@@ -115,6 +115,7 @@ let
                     incus.image = helpers.ref;
                   };
                   computer.memory = memory;
+                  signups.enable = true; # the scenario signs up through the API
                 };
                 environment.systemPackages = [ pkgs.python3 ];
               };

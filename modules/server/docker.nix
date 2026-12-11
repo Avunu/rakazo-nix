@@ -102,7 +102,7 @@ in
       default = pkgs.dockerTools.pullImage {
         imageName = computerImage.name;
         imageDigest = computerImage.digest;
-        hash = computerImage.hash;
+        inherit (computerImage) hash;
         finalImageTag = computerImage.tag;
       };
       defaultText = lib.literalMD "the bot computer image pinned in `image-lock.json`, as a `dockerTools.pullImage` of its digest";

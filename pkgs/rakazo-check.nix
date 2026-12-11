@@ -70,6 +70,10 @@ writeShellApplication {
     # active once it has exited 0, and the others must be running.
     units=(postgresql.service rakazo-migrate.service rakazo-api.service rakazo-worker.service rakazo-web.service)
     if [ "$computers" = docker ]; then units+=(rakazo-supervisor.service); fi
+    # The health timer keeps a stuck worker from going unnoticed; the Incus setup unit
+    # makes the project, ACL and certificate the API and worker need.
+    units+=(rakazo-worker-health.timer)
+    if [ "$computers" = incus ]; then units+=(rakazo-incus-setup.service); fi
 
     ok() { printf 'ok    %-8s %s\n' "$1" "$2"; }
     warn() {
@@ -115,12 +119,12 @@ writeShellApplication {
       local problem uid perms
       if ! [ -e "$secrets" ]; then
         fail secrets "$secrets does not exist" \
-          "check that agenix decrypted it ('systemctl status agenix' or the activation log) and that services.rakazo-nix.secretsFile points at it"
+          "check that your secrets manager wrote it (for agenix, 'systemctl status agenix' or the activation log) and that services.rakazo-nix.secretsFile points at it"
       fi
       if [ -r "$secrets" ]; then
         problem=$(rakazo-secrets validate "$secrets" 2>&1 >/dev/null) ||
           fail secrets "''${problem#rakazo-secrets: }" \
-            "fix the encrypted file ('agenix -e rakazo.env.age'; 'rakazo-secrets generate' fills a copy), rebuild, then 'sudo systemctl restart rakazo.target'"
+            "fix the secrets file ('rakazo-secrets generate' fills the missing secrets of a copy), rebuild, then 'sudo systemctl restart rakazo.target'"
         ok secrets "$secrets is root-only with every secret set"
         return
       fi
@@ -144,7 +148,7 @@ writeShellApplication {
           state=$(systemctl is-active "$unit" 2>/dev/null) || true
           if [ "$state" != active ]; then
             fail stack "$unit is ''${state:-unknown}" \
-              "read 'sudo rakazo logs ''${unit%.service}', then 'sudo systemctl restart rakazo.target'"
+              "read 'sudo journalctl -u $unit', then 'sudo systemctl restart rakazo.target'"
           fi
         done
         what="''${units[*]} running, rakazo.target active, $what"

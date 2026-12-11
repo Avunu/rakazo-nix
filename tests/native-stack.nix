@@ -15,8 +15,7 @@
 let
   computer = imageLock.images.computer;
   standin = dockerTools.buildImage {
-    name = computer.name;
-    tag = computer.tag;
+    inherit (computer) name tag;
     copyToRoot = busybox;
     config.Cmd = [ "sh" ];
   };

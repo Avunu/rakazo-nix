@@ -24,25 +24,32 @@ let
     esac
   '';
 in
-runCommand "rakazo-desktop-pins-hook" { nativeBuildInputs = [ fakeCurl jq ]; } ''
-  hook() { RAKAZO_REV=abc RAKAZO_VERSION=$1 RAKAZO_FLAKE_DIR=$PWD bash ${../update-hooks/desktop}; }
-  test -x ${../update-hooks/desktop}
+runCommand "rakazo-desktop-pins-hook"
+  {
+    nativeBuildInputs = [
+      fakeCurl
+      jq
+    ];
+  }
+  ''
+    hook() { RAKAZO_REV=abc RAKAZO_VERSION=$1 RAKAZO_FLAKE_DIR=$PWD bash ${../update-hooks/desktop}; }
+    test -x ${../update-hooks/desktop}
 
-  hook 9.9.9
-  jq -e '. == {
-    version: "9.9.9",
-    appimage: {hash: "sha256-OTlUu6SGps6QEg0q8ukZK5bLWyir0FIyHEQtN1cEYfY="},
-    cli: {version: "1.2.3", hash: "sha512-fake=="}
-  }' pins/desktop.json
-  cp pins/desktop.json before.json
+    hook 9.9.9
+    jq -e '. == {
+      version: "9.9.9",
+      appimage: {hash: "sha256-OTlUu6SGps6QEg0q8ukZK5bLWyir0FIyHEQtN1cEYfY="},
+      cli: {version: "1.2.3", hash: "sha512-fake=="}
+    }' pins/desktop.json
+    cp pins/desktop.json before.json
 
-  hook ""
-  cmp before.json pins/desktop.json
+    hook ""
+    cmp before.json pins/desktop.json
 
-  # `!` alone would not stop the build if the hook succeeded.
-  if hook 9.9.8 2>log; then exit 1; fi
-  grep -F 'no Rakazo-9.9.8.AppImage' log
-  if hook 9.9.7; then exit 1; fi
-  cmp before.json pins/desktop.json
-  touch $out
-''
+    # `!` alone would not stop the build if the hook succeeded.
+    if hook 9.9.8 2>log; then exit 1; fi
+    grep -F 'no Rakazo-9.9.8.AppImage' log
+    if hook 9.9.7; then exit 1; fi
+    cmp before.json pins/desktop.json
+    touch $out
+  ''

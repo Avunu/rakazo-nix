@@ -37,21 +37,23 @@ testers.runNixOSTest {
           base_domain = "tailnet";
           override_local_dns = false;
         };
-        policy.path = builtins.toFile "policy.json" (builtins.toJSON {
-          acls = [
-            {
-              action = "accept";
-              src = [ "*" ];
-              dst = [ "*:*" ];
-            }
-          ];
-          nodeAttrs = [
-            {
-              target = [ "*" ];
-              attr = [ "https" ];
-            }
-          ];
-        });
+        policy.path = builtins.toFile "policy.json" (
+          builtins.toJSON {
+            acls = [
+              {
+                action = "accept";
+                src = [ "*" ];
+                dst = [ "*:*" ];
+              }
+            ];
+            nodeAttrs = [
+              {
+                target = [ "*" ];
+                attr = [ "https" ];
+              }
+            ];
+          }
+        );
       };
     };
     services.nginx = {

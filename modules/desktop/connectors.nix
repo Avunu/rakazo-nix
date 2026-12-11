@@ -170,7 +170,7 @@ in
       beeperBridgeUrl = "http://127.0.0.1:${toString cfg.port}";
       beeperBridgeKeyFile = if cfg.keyFile == null then "" else cfg.keyFile;
       beeperTokenFile = cfg.tokenFile;
-      beeperUrl = cfg.beeperUrl;
+      inherit (cfg) beeperUrl;
       beeperDesktopService = cfg.desktop.enable;
       beeperDesktopUser = cfg.desktop.user;
     };

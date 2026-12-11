@@ -14,7 +14,7 @@ Start with `rakazo-check`, with sudo for the secrets and Beeper checks. `rakazo 
 
 ## The secrets file is refused
 
-`sudo journalctl -u rakazo-secrets-valid` names the secret. Fix the encrypted file, rebuild, then `sudo systemctl restart rakazo.target`.
+`sudo journalctl -u rakazo-secrets-valid` names the secret. Fix the secrets file (for agenix, the encrypted one), rebuild, then `sudo systemctl restart rakazo.target`.
 
 ## `rakazo-check` says the socket is Podman's
 
@@ -26,11 +26,11 @@ The module is not enabled, or something turned Podman's Docker socket back on. T
 
 ## The password is right but sign-in fails
 
-If `BETTER_AUTH_URL` is a tailnet address, you are probably on `http://127.0.0.1:5173`; `sudo rakazo logs api` shows `Invalid origin`. Sign in at the tailnet address.
+If `publicUrl` is not the loopback address, you are probably on `http://127.0.0.1:5173`; `sudo rakazo logs api` shows `Invalid origin`. Sign in at the tailnet address.
 
 ## Nobody can register
 
-`signups.enable` and `signups.allowlist` are read only on the API's first start. Change signups afterwards in the admin settings of the UI. A non-empty allowlist also makes users verify their email, which needs SMTP.
+Signups are closed by default (`signups.enable = false`). Make the owner with `sudo rakazo first-account-link` or `sudo rakazo bootstrap-owner <email>` ([Server](../production/server.md)). `signups.enable` and `signups.allowlist` are read only on the API's first start. Change signups afterwards in the admin settings of the UI. A non-empty allowlist also makes users verify their email, which needs SMTP.
 
 ## The build says the image lock and the upstream disagree
 

@@ -37,7 +37,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         print(f"request POST {self.path} host={self.headers.get('host')}", flush=True)
         if self.path == "/redirect":
-            return self.reply(302, headers={"location": "https://tools.example.test:8443/mcp"})
+            return self.reply(
+                302, headers={"location": "https://tools.example.test:8443/mcp"}
+            )
         message = json.loads(raw or b"{}")
         if "id" not in message:
             return self.reply(202)
@@ -60,7 +62,9 @@ class Handler(BaseHTTPRequestHandler):
             }
         else:
             result = {}
-        body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": message["id"], "result": result}
+        ).encode()
         self.reply(200, body, {"content-type": "application/json"})
 
 

@@ -12,13 +12,14 @@ updated: 2026-12-11
 
 | Unit | When | What it does |
 | --- | --- | --- |
-| `postgresql.service` | boot | PostgreSQL on 127.0.0.1 and ::1, with database `rakazo` and owner role `rakazo`. |
+| `postgresql.service` | boot | PostgreSQL 18 on 127.0.0.1 and ::1, with database `rakazo` and owner role `rakazo`, which has no password. |
 | `rakazo-secrets-valid` | each stack start | Runs `rakazo-secrets validate` on the secrets file. Changes nothing. |
-| `rakazo-db-password` | each stack start | Sets the owner's password from the secrets file, as `postgres`. |
-| `rakazo-migrate` | each stack start | Applies migrations as the owner and creates or updates the `rakazo_app` login. |
+| `rakazo-migrate` | each stack start | Takes a verified snapshot, applies migrations as the owner (user `rakazo-migrate`, over the socket) and creates or updates the `rakazo_app` login. The API and worker require it. |
 | `rakazo-api` | after the migration | The API, on `apiPort` (3100). |
 | `rakazo-worker` | after the migration | The background worker. |
-| `rakazo-web` | after the API | The web UI, on `webPort` (5173). It proxies to the API. |
+| `rakazo-web` | after the API | The web UI, on `webPort` (5173), as user `rakazo-web`. It proxies to the API. |
+| `rakazo-worker-health`, `rakazo-worker-restart` | timer, every minute | Run upstream's worker health check; three failures in a row restart the worker. |
+| `rakazo-incus-setup` | Incus computers | Makes the restricted project, the network ACL and the client certificate before the API and worker start. |
 | `rakazo-supervisor` | Docker computers | Starts bot computers as Docker containers, on 127.0.0.1:7091. |
 | `rakazo-computer-image` | Docker computers | Loads the pinned bot computer image from the store into Docker, also after a prune. |
 | `rakazo-computer-firewall` | with `computer.network.isolate` | Loads the nftables table that keeps bot computers off this host and private networks. |
@@ -29,7 +30,7 @@ Two helpers run inside units: `rakazo-env` passes each service only the secrets 
 
 ## Secrets
 
-`lib/manifest.nix` lists the variables each service reads. `rakazo-env` passes a unit only those names from the secrets file, and a name that no service lists reaches no unit. So only the migration unit gets the owner's database login, and the worker never sees `BETTER_AUTH_SECRET`. The file itself must be root-owned and unreadable to others; if it is not, or a secret is missing or inconsistent, the units that need it do not start.
+`lib/manifest.nix` lists the variables each service reads. `rakazo-env` passes a unit only those names from the secrets file, and a name that no service lists reaches no unit. So the worker never sees `BETTER_AUTH_SECRET`, and no unit holds an owner password: the owner role logs in only over the socket, as `rakazo-migrate`. The database URL is built on the host from `POSTGRES_APP_PASSWORD`. The file itself must be root-owned and unreadable to others; if it is not, or a secret is missing or inconsistent, the units that need it do not start.
 
 ## App data
 

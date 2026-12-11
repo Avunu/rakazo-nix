@@ -23,13 +23,7 @@
     {
       checks = {
         # nixfmt-rs, statix and deadnix over every .nix file.
-        nix-lint = base.nixLint (
-          repository
-          // {
-            # statix.toml sets one thing more than the base's; it says why.
-            compareStatix = false;
-          }
-        );
+        nix-lint = base.nixLint repository;
 
         # .editorconfig, the prek hooks, committed.toml and ruff.toml carry the base's settings.
         shared-config = base.sharedConfig repository;

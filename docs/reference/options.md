@@ -74,7 +74,8 @@ Port of the API (used by ` rakazo-check `)\. Always bound to 127\.0\.0\.1 only\.
 
 
 
-Daily local backups of the database and app data\.
+Daily local backups of the database (through ` services.postgresqlBackup `) and
+the app data\.
 
 
 
@@ -129,6 +130,150 @@ positive integer, meaning >0
 
 ```nix
 7
+```
+
+
+
+## services\.rakazo-nix\.cli\.enable
+
+
+
+Whether to enable the Rakazo command-line client, ` @rakazo/cli `\. It is installed as ` rakazo `, or as
+` rakazo-cli ` when the server module is enabled on this host too, whose account
+tools are ` rakazo `
+\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.cli\.package
+
+
+
+The command-line client to install\.
+
+
+
+*Type:*
+package
+
+
+
+*Default:*
+the version pinned in ` pins/desktop.json `
+
+
+
+## services\.rakazo-nix\.cloudflare\.enable
+
+
+
+Whether to enable a Cloudflare tunnel to Rakazo’s web UI\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.cloudflare\.credentialsFile
+
+
+
+The tunnel’s credentials JSON, outside the Nix store\. systemd hands it to
+cloudflared, so it can stay readable by root only\.
+
+
+
+*Type:*
+string
+
+
+
+*Example:*
+
+```nix
+"/run/secrets/cloudflared.json"
+```
+
+
+
+## services\.rakazo-nix\.cloudflare\.hostname
+
+
+
+The public host name\. Point its DNS record at the tunnel
+(` <tunnel>.cfargotunnel.com `)\.
+
+
+
+*Type:*
+string
+
+
+
+*Example:*
+
+```nix
+"rakazo.example.com"
+```
+
+
+
+## services\.rakazo-nix\.cloudflare\.tunnel
+
+
+
+The tunnel’s UUID (or name), as ` services.cloudflared.tunnels ` keys it\.
+
+
+
+*Type:*
+string
+
+
+
+*Example:*
+
+```nix
+"00000000-0000-0000-0000-000000000000"
 ```
 
 
@@ -251,6 +396,239 @@ positive integer, meaning >0, or string
 
 ```nix
 2048
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.address
+
+
+
+Where Incus listens for the provider (https, loopback by default)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"127.0.0.1:8443"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.bridge\.address
+
+
+
+The bridge’s IPv4 address and prefix\. Computers get the rest by DHCP\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"10.77.0.1/24"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.bridge\.name
+
+
+
+The bridge computers attach to\.
+
+
+
+*Type:*
+string matching the pattern \[a-z]\[a-z0-9]{0,14}
+
+
+
+*Default:*
+
+```nix
+"rakazo0"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.homeMount
+
+
+
+Mount the server’s copy of each bot’s home into its computer (carried patch 0002)
+instead of copying files in and out\. Makes the ` rakazo ` user uid 1000,
+which the computer image’s user maps to\. Put /var/lib/rakazo/appdata/homes on a filesystem with a quota,
+mounted nosuid and nodev: workspace size limits no longer apply to a mounted home\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.image
+
+
+
+The bot computer image, which Incus pulls from its https registry for the first
+computer\. Defaults to the release the server is pinned to, by digest: the image and the
+server must come from the same release\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+the pinned computer image of ` image-lock.json `, by digest
+
+
+
+*Example:*
+
+```nix
+"ghcr.io/example/rakazo/computer:v1"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.maxComputers
+
+
+
+Most computers the project may hold at once\. A ` dir ` pool has no disk quota per
+computer, so this and the memory limit are the budget\.
+
+
+
+*Type:*
+positive integer, meaning >0
+
+
+
+*Default:*
+
+```nix
+8
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.network\.acl
+
+
+
+Name of the network ACL on each computer’s NIC\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"rakazo-computers"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.network\.extraBlockedRanges
+
+
+
+IPv4 ranges computers may not reach, besides the private, link-local, multicast and
+tailnet ranges, which are always blocked\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "203.0.113.0/24"
+]
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.project
+
+
+
+The restricted Incus project the computers live in\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"rakazo"
+```
+
+
+
+## services\.rakazo-nix\.computers\.incus\.storagePool
+
+
+
+The ` dir ` storage pool for computers’ root disks, under /var/lib/incus\. Put that on
+local storage\. Never give a nested Incus a ZFS device: it exposes the host’s pools\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"default"
 ```
 
 
@@ -469,6 +847,59 @@ Port on 127\.0\.0\.1 the bridge listens on\.
 
 
 
+## services\.rakazo-nix\.connectors\.beeper\.tailscale\.enable
+
+
+
+Whether to enable publishing the beeper connector to the tailnet with ` tailscale serve `, as
+` https://<machine>.<tailnet>.ts.net:<port> `\. Needs MagicDNS and HTTPS
+certificates turned on for the tailnet\. Turns on ` services.tailscale `
+\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.connectors\.beeper\.tailscale\.port
+
+
+
+HTTPS port on the machine’s tailnet address\.
+
+
+
+*Type:*
+16 bit unsigned integer; between 0 and 65535 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+8443
+```
+
+
+
 ## services\.rakazo-nix\.connectors\.beeper\.tokenFile
 
 
@@ -486,6 +917,89 @@ absolute path (as a string, so the file is not copied into the Nix store)
 
 *Default:*
 ` beeper-token ` in the server’s ` stateDir `, or in /var/lib/rakazo without the server
+
+
+
+## services\.rakazo-nix\.connectors\.privateHosts
+
+
+
+Exact hostnames of MCP servers that may resolve to private, CGNAT (tailnet) or IPv6
+unique-local addresses, over HTTPS only\. Every user of the instance can reach every
+port and path on a listed host\. Loopback, link-local and cloud metadata addresses
+stay blocked, and nothing but MCP reads the list\. Use the ASCII (punycode) form\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "workstation.example.ts.net"
+]
+```
+
+
+
+## services\.rakazo-nix\.desktop\.enable
+
+
+
+Whether to enable the Rakazo desktop app (` rakazo-desktop `), upstream’s AppImage with auto-update off\.
+Sign it in to your Rakazo server from its first window
+\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.desktop\.package
+
+
+
+The desktop app to install\.
+
+
+
+*Type:*
+package
+
+
+
+*Default:*
+the release pinned in ` pins/desktop.json `
 
 
 
@@ -975,22 +1489,198 @@ pkgs.whisperx
 
 
 
+## services\.rakazo-nix\.migrate
+
+
+
+Migrating the database when a new build is deployed\.
+
+
+
+*Type:*
+submodule
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+## services\.rakazo-nix\.migrate\.enable
+
+
+
+Run the migrations (rakazo-migrate\.service, before the api and worker start, which do not if it fails) when a new build is deployed, behind a verified snapshot\.
+Set to false to run migrations by hand\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.migrate\.rollbackOnFailure
+
+
+
+Restore the pre-migrate snapshot if the migration fails, returning
+the database to its state before it\. No effect without
+migrate\.snapshot\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.migrate\.snapshot
+
+
+
+Take a snapshot of the database (pg_dump, custom format) immediately before
+migrating, and verify it before anything relies on it, so a failed
+migration can be rolled back\. Schema changes are DDL, which commits
+on its own and cannot be undone in a transaction: a snapshot is the
+only way back\. Snapshots are private: their directory is 0700 and
+each file 0600\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+## services\.rakazo-nix\.migrate\.snapshotRetention
+
+
+
+How many pre-migrate snapshots to keep in ` <stateDir>/premigrate `, newest first\.
+
+
+
+*Type:*
+positive integer, meaning >0
+
+
+
+*Default:*
+
+```nix
+3
+```
+
+
+
+## services\.rakazo-nix\.migrate\.timeout
+
+
+
+TimeoutStartSec for rakazo-migrate\.service\. Killing a migration part-way
+also kills the rollback, so by default nothing does\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"infinity"
+```
+
+
+
+*Example:*
+
+```nix
+"1h"
+```
+
+
+
+## services\.rakazo-nix\.publicUrl
+
+
+
+The origin browsers reach Rakazo at, without a path: sign-in, cookies and
+links are made for it, and the web server accepts its host name\. The web
+server itself still listens on 127\.0\.0\.1, so anything but the default needs
+a reverse proxy or tunnel in front (see ` cloudflare `)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"http://127.0.0.1:${toString config.services.rakazo-nix.webPort}"
+```
+
+
+
+*Example:*
+
+```nix
+"https://rakazo.example.com"
+```
+
+
+
 ## services\.rakazo-nix\.secretsFile
 
 
 
-The env file every secret comes from, decrypted at boot by agenix
-(or sops-nix): POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, DATABASE_URL,
-DATABASE_MIGRATION_URL, BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex),
-SCREEN_PROXY_SECRET, SANDBOX_SUPERVISOR_TOKEN, plus any provider key
-such as OPENROUTER_API_KEY\. Write it once with
-` rakazo-secrets generate <file> `, then encrypt it\. It must be
-root-owned and not readable by group or others\.
+The env file every secret comes from: POSTGRES_APP_PASSWORD (hex),
+BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex), SCREEN_PROXY_SECRET,
+SANDBOX_SUPERVISOR_TOKEN, plus any provider key such as
+OPENROUTER_API_KEY\. How it gets there is up to you: agenix, sops-nix or a
+file you put on the host\. ` rakazo-secrets generate <file> ` writes one\. It
+must be outside the Nix store, root-owned, and not readable by group or
+others\.
 
-The module never generates or derives anything\. Each service reads only
-the names upstream gives it, and the database owner’s logins only in the
-steps that need them\. ` rakazo-secrets validate ` checks the file before
-any service starts\.
+The module never generates a secret\. Each service reads only the names
+upstream gives it\. The database logins are made on the host:
+DATABASE_URL from POSTGRES_APP_PASSWORD, and the owner (migrations only)
+by socket peer authentication, with no password\.
+` rakazo-secrets validate ` checks the file before any service starts\.
 
 
 
@@ -1011,8 +1701,9 @@ config.age.secrets.rakazo-env.path
 
 
 
-Whether new users may sign up\. The first user to register becomes
-the deployment owner\. Rakazo reads this only on the API’s very first
+Whether anyone who reaches the web UI may sign up\. Off by default: make
+the first account with ` rakazo first-account-link ` or
+` rakazo bootstrap-owner `\. Rakazo reads this only on the API’s very first
 start and stores it; changing it later has no effect (use the admin
 settings in the UI instead)\.
 
@@ -1026,7 +1717,7 @@ boolean
 *Default:*
 
 ```nix
-true
+false
 ```
 
 
@@ -1063,6 +1754,25 @@ list of string
   "@example.com"
 ]
 ```
+
+
+
+## services\.rakazo-nix\.signups\.firstAccountSetup
+
+
+
+Let ` rakazo first-account-link ` print a one-time link (15 minutes) that
+creates the first account\. It closes for good once any account exists\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+true with signups off, password sign-in on, and an https or loopback ` publicUrl `
 
 
 

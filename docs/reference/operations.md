@@ -13,6 +13,7 @@ updated: 2026-12-11
 | `rakazo-check` | Checks the whole install and names the first thing that is wrong. |
 | `rakazo status` | The state of `rakazo.target` and every `rakazo-*` unit. |
 | `sudo rakazo logs [-f] <service>` | A service's log: `migrate`, `api`, `worker`, `web` or `supervisor`. For PostgreSQL, `journalctl -u postgresql`. |
+| `sudo rakazo first-account-link`, `sudo rakazo bootstrap-owner <email>`, `sudo rakazo admin ...` | The account tools: [Server](../production/server.md). |
 | `sudo systemctl restart rakazo.target` | Restart the stack. Stopping never deletes data. |
 
 `rakazo.target` does not wait for its services, so it can report active while one is still starting. `rakazo-check` is the real test.
@@ -23,7 +24,7 @@ updated: 2026-12-11
 
 1. **docker** (Docker computers): Docker answers, speaks API 1.45 (Engine 26) or newer, and the socket is not Podman's.
 2. **secrets**: the file exists and is root-only. With sudo it is also validated.
-3. **stack**: `rakazo.target` and every unit are active, and no Rakazo port listens beyond loopback.
+3. **stack**: `rakazo.target`, every unit, the `rakazo-worker-health` timer and, for Incus computers, `rakazo-incus-setup` are active, and no Rakazo port listens beyond loopback.
 4. **health**: the web UI answers, the API reports ok, and the web UI reaches the API through its proxy.
 5. **images** (Docker computers): the bot computer image is loaded under the name the supervisor uses. The name is checked, not the digest.
 6. **backups**: the newest is less than two days old. This one only warns.
@@ -65,7 +66,7 @@ rakazo-check
 
 `--no-owner` makes the restored tables belong to `postgres`, while the migration runs as `rakazo`: check who owns the tables before you start the stack.
 
-On a new machine, re-encrypt the same secrets file to the new host key (`nix run github:ryantm/agenix -- -r`) before the first start. Without the old `ENCRYPTION_KEY`, restored credentials cannot be decrypted.
+On a new machine, make the same secrets file available before the first start; with agenix, re-encrypt it to the new host key (`nix run github:ryantm/agenix -- -r`). Without the old `ENCRYPTION_KEY`, restored credentials cannot be decrypted.
 
 ## Upgrade
 
