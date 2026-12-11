@@ -89,6 +89,41 @@ let
       apiPort = 4321;
     };
   };
+  openSignups = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      signups.enable = true;
+    };
+  };
+  noMigrate = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      migrate.enable = false;
+    };
+  };
+  published = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      publicUrl = "https://rakazo.example.com";
+    };
+  };
+  pathUrl = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      publicUrl = "https://rakazo.example.com/app";
+    };
+  };
+  tunnelled = evalHost {
+    services.rakazo-nix = {
+      enable = true;
+      cloudflare = {
+        enable = true;
+        tunnel = "example";
+        credentialsFile = "/run/secrets/cloudflared.json";
+        hostname = "rakazo.example.com";
+      };
+    };
+  };
   # A local checkout has no rev; the lock pins the images, so evaluation
   # doesn't need one.
   noRev = evalHost {
@@ -233,7 +268,6 @@ let
     env ? ${name} && env.${name} == value;
   # The units that read the secrets file.
   secretUnits = [
-    "db-password"
     "migrate"
     "api"
     "worker"
@@ -276,11 +310,11 @@ let
       && !daemon.userland-proxy
     ))
     (expect "dockerUsers join the docker group" (lib.elem "alice" enabled.users.groups.docker.members))
-    (expect "the units start in order: secrets check, owner password, migration, then the services" (
+    (expect "the units start in order: secrets check, migration, then the services" (
       lib.elem "rakazo-migrate.service" enabled.systemd.services.rakazo-secrets-valid.before
-      && lib.elem "rakazo-db-password.service" enabled.systemd.services.rakazo-secrets-valid.before
       && lib.elem "rakazo-migrate.service" (unit enabled "api").requires
       && lib.elem "rakazo-migrate.service" (unit enabled "api").after
+      && lib.elem "rakazo-migrate.service" (unit enabled "worker").requires
       && lib.elem "rakazo-migrate.service" (unit enabled "worker").after
       && lib.elem "rakazo-api.service" (unit enabled "web").after
       && lib.elem "rakazo-computer-image.service" (unit enabled "supervisor").after
@@ -302,17 +336,32 @@ let
         s: lib.elem "secrets:${secretsFile}" (unit enabled s).serviceConfig.LoadCredential
       ) secretUnits
     ))
-    (expect "only migrate gets the owner login" (
-      lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled "migrate")
-      && lib.all (s: !(lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled s))) [
-        "db-password"
+    (expect "no unit gets an owner password, and the owner logs in by peer from the migrate user" (
+      lib.all (
+        s:
+        !(lib.elem "DATABASE_MIGRATION_URL" (secretNames enabled s))
+        && !(lib.elem "POSTGRES_PASSWORD" (secretNames enabled s))
+      ) secretUnits
+      && !(enabled.systemd.services ? rakazo-db-password)
+      &&
+        has (envOf enabled "migrate") "DATABASE_MIGRATION_URL"
+          "postgres://rakazo@localhost:5432/rakazo?host=/run/postgresql"
+      && (unit enabled "migrate").serviceConfig.User == "rakazo-migrate"
+      && lib.hasInfix "rakazo-owner rakazo-migrate rakazo" enabled.services.postgresql.identMap
+      && lib.hasInfix "local all rakazo peer map=rakazo-owner" enabled.services.postgresql.authentication
+      && lib.hasInfix "host all rakazo all reject" enabled.services.postgresql.authentication
+    ))
+    (expect "PostgreSQL 18, loopback only" (
+      lib.versions.major enabled.services.postgresql.package.version == "18"
+      && !enabled.services.postgresql.enableTCPIP
+    ))
+    (expect "web and the migration run as their own users" (
+      (unit enabled "web").serviceConfig.User == "rakazo-web"
+      && lib.all (s: (unit enabled s).serviceConfig.User == "rakazo") [
         "api"
         "worker"
-        "web"
         "supervisor"
       ]
-      && lib.elem "POSTGRES_PASSWORD" (secretNames enabled "db-password")
-      && lib.length (secretNames enabled "db-password") == 1
     ))
     (expect "the worker never sees the auth or screen-proxy secrets" (
       !(lib.elem "BETTER_AUTH_SECRET" (secretNames enabled "worker"))
@@ -324,11 +373,78 @@ let
       && lib.elem "SCREEN_PROXY_SECRET" (secretNames enabled "web")
       && lib.elem "SANDBOX_SUPERVISOR_TOKEN" (secretNames enabled "supervisor")
       && !(lib.elem "DATABASE_URL" (secretNames enabled "supervisor"))
+      && lib.all (s: lib.hasInfix " --database-url " (unit enabled s).serviceConfig.ExecStart) [
+        "migrate"
+        "api"
+        "worker"
+      ]
+      && !(lib.hasInfix "--database-url" (unit enabled "web").serviceConfig.ExecStart)
     ))
     (expect "the secrets file is checked before anything reads it" (
       lib.elem "rakazo-supervisor.service" enabled.systemd.services.rakazo-secrets-valid.before
       && lib.hasInfix "rakazo-secrets validate ${secretsFile}" (unit enabled "secrets-valid")
       .serviceConfig.ExecStart
+    ))
+    (expect "every Rakazo unit is sandboxed" (
+      lib.all
+        (
+          name:
+          let
+            c = enabled.systemd.services.${name}.serviceConfig;
+          in
+          c.ProtectSystem or "" == "strict" && c ? NoNewPrivileges && c ? CapabilityBoundingSet
+        )
+        (
+          lib.filter (n: lib.hasPrefix "rakazo-" n || n == "postgresqlBackup-rakazo") (
+            lib.attrNames enabled.systemd.services
+          )
+        )
+    ))
+    (expect "the worker drains on SIGTERM and gets 600s; the api keeps its drain signal" (
+      !((unit enabled "worker").serviceConfig ? KillSignal)
+      && (unit enabled "worker").serviceConfig.TimeoutStopSec == "600s"
+      && (unit enabled "api").serviceConfig.KillSignal == "SIGUSR2"
+      && has (envOf enabled "worker") "RUN_DRAIN_ENABLED" "true"
+    ))
+    (expect "the worker's health check is used at start and then by a timer" (
+      (unit enabled "worker").serviceConfig ? ExecStartPost
+      && enabled.systemd.timers ? rakazo-worker-health
+      && (unit enabled "worker-health").unitConfig.JoinsNamespaceOf == "rakazo-worker.service"
+    ))
+    (expect "the migration runs behind the snapshot flow, which can be turned off" (
+      lib.hasInfix "/bin/rakazo-migrate" (unit enabled "migrate").serviceConfig.ExecStart
+      && enabled.services.rakazo-nix.migrate.snapshot
+      && enabled.services.rakazo-nix.migrate.rollbackOnFailure
+      && enabled.services.rakazo-nix.migrate.snapshotRetention == 3
+      && !(lib.elem "rakazo-migrate.service" (unit noMigrate "api").requires)
+      && evaluates noMigrate != ""
+    ))
+    (expect "signups are off by default, and the first account is made by a one-time link" (
+      has (envOf enabled "api") "SIGNUPS_ENABLED" "false"
+      && has (envOf enabled "api") "RAKAZO_FIRST_ACCOUNT_SETUP" "true"
+      && !(envOf openSignups "api" ? RAKAZO_FIRST_ACCOUNT_SETUP)
+    ))
+    (expect "publicUrl is the origin of every link, and the web server accepts its host" (
+      has (envOf enabled "api") "WEB_ORIGIN" "http://127.0.0.1:5173"
+      && has (envOf enabled "web") "RAKAZO_HOST" "localhost"
+      && has (envOf published "api") "WEB_ORIGIN" "https://rakazo.example.com"
+      && has (envOf published "api") "BETTER_AUTH_URL" "https://rakazo.example.com"
+      && has (envOf published "api") "API_URL" "https://rakazo.example.com"
+      && has (envOf published "web") "RAKAZO_HOST" "rakazo.example.com"
+      && lib.hasInfix "http://127.0.0.1:5173/" (unit published "web").serviceConfig.ExecStartPost
+      && lib.any (lib.hasInfix "publicUrl") (failedAssertions pathUrl)
+    ))
+    (expect "the cloudflare option runs a tunnel to the loopback web server" (
+      let
+        c = tunnelled.services.cloudflared;
+      in
+      evaluates tunnelled != ""
+      && c.enable
+      && c.tunnels.example.credentialsFile == "/run/secrets/cloudflared.json"
+      && c.tunnels.example.default == "http_status:404"
+      && c.tunnels.example.ingress."rakazo.example.com" == "http://127.0.0.1:5173"
+      && tunnelled.services.rakazo-nix.publicUrl == "https://rakazo.example.com"
+      && !enabled.services.cloudflared.enable
     ))
     (expect "options reach the API and the supervisor" (
       has (envOf configured "supervisor") "RAKAZO_COMPUTER_MEMORY" "none"
@@ -336,10 +452,11 @@ let
       && has (envOf configured "api") "RAKAZO_LOCAL_MODELS_URL" "http://192.168.1.10:11434/v1"
       && has (envOf configured "api") "RAKAZO_LOCAL_VISION_MODELS" "qwen3-vl"
       && has (envOf configured "api") "SIGNUPS_ENABLED" "false"
+      && has (envOf openSignups "api") "SIGNUPS_ENABLED" "true"
       && has (envOf configured "api") "SIGNUP_ALLOWLIST" "@example.com"
     ))
     (expect "the API carries its settings and the web unit doesn't" (
-      has (envOf enabled "api") "SIGNUPS_ENABLED" "true"
+      has (envOf enabled "api") "SECRET_STORE" "encrypted"
       && has (envOf enabled "api") "SECRET_STORE" "encrypted"
       && !(envOf enabled "api" ? RAKAZO_LOCAL_MODELS)
       && !(envOf enabled "web" ? SIGNUPS_ENABLED)
@@ -382,7 +499,7 @@ let
       lib.hasInfix "127.0.0.1:3100/health" (unit enabled "api").serviceConfig.ExecStartPost
       && lib.hasInfix "127.0.0.1:5173/" (unit enabled "web").serviceConfig.ExecStartPost
       && lib.hasInfix "127.0.0.1:7091/health" (unit enabled "supervisor").serviceConfig.ExecStartPost
-      && (unit enabled "migrate").serviceConfig.TimeoutStartSec == "30min"
+      && (unit enabled "migrate").serviceConfig.TimeoutStartSec == "infinity"
       && lib.all (s: (unit enabled s).serviceConfig.TimeoutStartSec == "330s") [
         "api"
         "web"
@@ -396,7 +513,7 @@ let
     (expect "the web's asset archive is a writable folder bound over the read-only package's" (
       lib.elem "/var/lib/rakazo/webassets:${enabled.services.rakazo-nix.package}/apps/web/asset-archive" (unit enabled "web")
       .serviceConfig.BindPaths
-      && lib.elem "d /var/lib/rakazo/webassets 0700 rakazo rakazo -" enabled.systemd.tmpfiles.rules
+      && lib.elem "d /var/lib/rakazo/webassets 0700 rakazo-web rakazo-web -" enabled.systemd.tmpfiles.rules
     ))
     (expect "docker auto-prune is on, weekly, all, and never touches volumes" (
       enabled.virtualisation.docker.autoPrune.enable
@@ -464,7 +581,7 @@ let
       && !(envOf contributed "web" ? EXAMPLE_URL)
       && lib.elem "EXAMPLE_KEY:/var/lib/example/client.key" (unit contributed "api")
       .serviceConfig.LoadCredential
-      && lib.hasInfix " --credential EXAMPLE_KEY -- " (unit contributed "api").serviceConfig.ExecStart
+      && lib.hasInfix " --credential EXAMPLE_KEY " (unit contributed "api").serviceConfig.ExecStart
       && !(lib.hasInfix "--credential" (unit contributed "worker").serviceConfig.ExecStart)
     ))
     (expect "a credential from the Nix store is refused" (
@@ -501,6 +618,9 @@ let
       && enabled.systemd.timers.rakazo-backup.timerConfig.OnCalendar == "daily"
       && !(configured.systemd.timers ? rakazo-backup)
       && !(configured.systemd.services ? rakazo-backup)
+      && enabled.services.postgresqlBackup.databases == [ "rakazo" ]
+      && lib.elem "postgresqlBackup-rakazo.service" (unit enabled "backup").requires
+      && !configured.services.postgresqlBackup.enable
     ))
     (expect "Podman socket turned back on fails with a message naming services.rakazo-nix" (
       lib.any (lib.hasInfix "services.rakazo-nix") (failedAssertions podmanSocketBack)

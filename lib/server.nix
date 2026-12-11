@@ -39,6 +39,11 @@ let
   rakazo-env = pkgs.callPackage ../pkgs/rakazo-env.nix { };
 
   supervisorPort = 7091;
+
+  # The app login is on this host's database, so its URL is made from the password in the
+  # secrets file (a DATABASE_URL the unit or a credential sets wins). `rakazo-env` fills
+  # in `{password}`.
+  databaseUrlTemplate = "postgres://rakazo_app:{password}@localhost:${toString config.services.postgresql.settings.port}/rakazo?host=/run/postgresql";
 in
 {
   inherit
@@ -48,6 +53,8 @@ in
     manifest
     supervisorPort
     ;
+  rakazoEnv = rakazo-env;
+  inherit databaseUrlTemplate;
   computerRef = "${computerImage.name}:${computerImage.tag}";
   nodejs = pkgs.nodejs_24;
   supervisorUrl = "http://127.0.0.1:${toString supervisorPort}";
@@ -74,6 +81,7 @@ in
       ExecStart = lib.concatStringsSep " " (
         [ "${rakazo-env}/bin/rakazo-env ${lib.concatStringsSep "," names} %d/secrets" ]
         ++ map (name: "--credential ${name}") (lib.attrNames credentials)
+        ++ lib.optional (lib.elem "DATABASE_URL" names) "--database-url ${databaseUrlTemplate}"
         ++ [ "-- ${command}" ]
       );
     };

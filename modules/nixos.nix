@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  rakazoNix,
   ...
 }:
 let
@@ -24,7 +25,17 @@ let
   # (pkgs/server/default.nix). The flake sets it.
   app = cfg.package;
 
-  webOrigin = "http://127.0.0.1:${toString cfg.webPort}";
+  nixosLib = rakazoNix.inputs.python-devops-nix.lib.nixos;
+  postgresql = config.services.postgresql.package;
+  pgPort = toString config.services.postgresql.settings.port;
+
+  # Where the web server listens. The health checks use this; browsers use publicUrl.
+  localWebUrl = "http://127.0.0.1:${toString cfg.webPort}";
+  publicUrlMatch = builtins.match "(https?)://([^/:?#@]+|\\[[0-9a-fA-F:.]+])(:[0-9]+)?" cfg.publicUrl;
+  publicScheme = if publicUrlMatch == null then null else lib.elemAt publicUrlMatch 0;
+  publicHost = if publicUrlMatch == null then "localhost" else lib.elemAt publicUrlMatch 1;
+  publicIsLoopback =
+    publicHost == "localhost" || publicHost == "[::1]" || lib.hasPrefix "127." publicHost;
   apiUrl = "http://127.0.0.1:${toString cfg.apiPort}";
   # Recent builds' hashed assets, so open tabs keep loading after a deploy.
   webAssetsDir = "${cfg.stateDir}/webassets";
@@ -62,7 +73,7 @@ let
   shared = {
     RAKAZO_ENV_FILE = "none";
     DATA_DIR = dataDir;
-    API_URL = webOrigin;
+    API_URL = cfg.publicUrl;
     SANDBOX_PROVIDER = cfg.computers.provider;
     SANDBOX_SUPERVISOR_URL = supervisorUrl;
   };
@@ -72,14 +83,23 @@ let
     // {
       API_HOST = "127.0.0.1";
       API_PORT = toString cfg.apiPort;
-      BETTER_AUTH_URL = webOrigin;
-      WEB_ORIGIN = webOrigin;
+      BETTER_AUTH_URL = cfg.publicUrl;
+      WEB_ORIGIN = cfg.publicUrl;
     }
+    // lib.optionalAttrs cfg.signups.firstAccountSetup { RAKAZO_FIRST_ACCOUNT_SETUP = "true"; }
     // settings
     // cfg.units.api.environment
     // cfg.extraSettings;
   workerEnvironment =
-    literalsOf "worker" // shared // settings // cfg.units.worker.environment // cfg.extraSettings;
+    literalsOf "worker"
+    // shared
+    # A stopping worker is left alone long enough (TimeoutStopSec) for its runs to end.
+    // {
+      RUN_DRAIN_ENABLED = "true";
+    }
+    // settings
+    // cfg.units.worker.environment
+    // cfg.extraSettings;
   webEnvironment =
     literalsOf "web"
     // {
@@ -88,18 +108,119 @@ let
       WEB_PORT = toString cfg.webPort;
       API_PROXY_TARGET = apiUrl;
     }
+    # The web server refuses requests for hosts it was not told about.
+    // lib.optionalAttrs (!publicIsLoopback) { RAKAZO_HOST = publicHost; }
     // cfg.units.web.environment
     // lib.intersectAttrs manifest.web.environment cfg.extraSettings;
-  # Sets the database owner's password from the secrets file on every start of the stack,
-  # so the migration login (and the setup) match what the secrets file says.
-  setDbPassword = pkgs.writeShellApplication {
-    name = "rakazo-db-password";
-    runtimeInputs = [ config.services.postgresql.package ];
-    text = ''
-      printf '%s\n' "ALTER ROLE rakazo PASSWORD :'pw';" |
-        psql -X -v ON_ERROR_STOP=1 -v "pw=$POSTGRES_PASSWORD" -d postgres
+  # systemd sandboxing, shared with the sibling products (python-devops-nix
+  # docs/conventions.md, Unit hardening). Every value is a mkDefault.
+  harden = nixosLib.hardening;
+  # Node needs the JIT, and netlink for os.networkInterfaces().
+  hardenNode =
+    readWritePaths:
+    harden {
+      inherit readWritePaths;
+      profiles = [ "jit" ];
+      addressFamilies = nixosLib.hardening.defaultAddressFamilies ++ [ "AF_NETLINK" ];
+    };
+
+  # The migration, run by python-devops-nix's snapshot flow. The owner role logs in over
+  # the socket as itself (peer authentication, see identMap), so it has no password.
+  migrationUrl = "postgres://rakazo@localhost:${pgPort}/rakazo?host=/run/postgresql";
+  snapshotDir = "${cfg.stateDir}/premigrate";
+  pgScript =
+    name: text:
+    pkgs.writeShellScript name ''
+      set -euo pipefail
+      export PATH=${
+        lib.makeBinPath [
+          postgresql
+          pkgs.coreutils
+        ]
+      } PGHOST=/run/postgresql PGPORT=${pgPort} PGUSER=rakazo
+      ${text}
+    '';
+  # What the database was last migrated for. Kept in the database itself, so that a
+  # restored database brings its own record along.
+  stamp = ''
+    stamp=$(printf '%s\n' ${app} "''${RAKAZO_DB_PACKAGE_DIR-}" "$DATABASE_URL" | sha256sum | cut -d ' ' -f 1)
+  '';
+  migrateFlow = nixosLib.migrate.script {
+    inherit pkgs snapshotDir;
+    name = "rakazo-migrate";
+    label = "rakazo-migrate";
+    target = "rakazo";
+    cfg = cfg.migrate;
+    # 100: this build has migrated this database already, so there is nothing to snapshot.
+    check = pgScript "rakazo-migrate-check" ''
+      ${stamp}
+      done=$(psql -XtAc 'SELECT stamp FROM rakazo_nix.deployed' -d rakazo 2>/dev/null) || exit 0
+      [ "$done" != "$stamp" ] || exit 100
+    '';
+    migrate = pkgs.writeShellScript "rakazo-migrations" ''
+      exec ${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js
+    '';
+    onSuccess = pgScript "rakazo-migrate-record" ''
+      ${stamp}
+      psql -X -q -v ON_ERROR_STOP=1 -v "stamp=$stamp" -d rakazo <<'SQL'
+      SET client_min_messages = warning;
+      BEGIN;
+      CREATE SCHEMA IF NOT EXISTS rakazo_nix;
+      CREATE TABLE IF NOT EXISTS rakazo_nix.deployed (stamp text NOT NULL);
+      DELETE FROM rakazo_nix.deployed;
+      INSERT INTO rakazo_nix.deployed VALUES (:'stamp');
+      COMMIT;
+      SQL
+    '';
+    extension = ".dump";
+    dump = pgScript "rakazo-snapshot" ''
+      exec pg_dump --format=custom rakazo
+    '';
+    verify = nixosLib.migrate.verifiers.pgRestoreList { inherit pkgs postgresql; };
+    # Restores beside the database and swaps, so a restore that fails leaves the
+    # migrated database as it was. Dropping and recreating (rather than pg_restore
+    # --clean) also removes what the failed migration added.
+    restore = pgScript "rakazo-snapshot-restore" ''
+      dropdb --maintenance-db=postgres --if-exists rakazo_restore
+      createdb --maintenance-db=postgres rakazo_restore
+      pg_restore --exit-on-error --dbname=rakazo_restore "$1"
+      dropdb --maintenance-db=postgres --force rakazo
+      psql -X -q -v ON_ERROR_STOP=1 -d postgres -c 'ALTER DATABASE rakazo_restore RENAME TO rakazo'
     '';
   };
+
+  # The worker writes a heartbeat to its private /tmp; upstream's own check reads it.
+  workerHealthCheck = "${nodejs}/bin/node ${app}/apps/worker/dist/health-check.js";
+  waitWorker = pkgs.writeShellScript "rakazo-wait-worker" ''
+    deadline=$((SECONDS + ${toString cfg.startTimeout}))
+    until ${workerHealthCheck}; do
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        echo "rakazo: the worker was not healthy within ${toString cfg.startTimeout}s" >&2
+        exit 1
+      fi
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+  '';
+  # Compose's health check: three failures in a row, then (unlike Docker) restart.
+  watchWorker = pkgs.writeShellScript "rakazo-watch-worker" ''
+    set -eu
+    ${pkgs.systemd}/bin/systemctl is-active --quiet rakazo-worker.service || exit 0
+    count=/tmp/rakazo-health-failures
+    if ${workerHealthCheck}; then
+      ${pkgs.coreutils}/bin/rm -f "$count"
+      exit 0
+    fi
+    failures=0
+    if [ -f "$count" ]; then failures=$(<"$count"); fi
+    failures=$((failures + 1))
+    echo "rakazo: the worker's health check failed ($failures of 3)" >&2
+    if [ "$failures" -lt 3 ]; then
+      echo "$failures" >"$count"
+      exit 0
+    fi
+    ${pkgs.coreutils}/bin/rm -f "$count"
+    exit 1
+  '';
 
   rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
   # Upstream's secrets file is checked before anything that reads it starts.
@@ -118,6 +239,42 @@ let
     // cfg.hostCheck.args
   );
 
+  # The account tools run upstream's CLIs the way the api runs: same user, settings,
+  # secrets and sandbox, in a transient unit.
+  api = config.systemd.services.rakazo-api;
+  sandboxKeys = lib.attrNames (hardenNode [ dataDir ]);
+  toProperties =
+    name: value:
+    let
+      one = v: "--property=${name}=${if lib.isBool v then lib.boolToString v else toString v}";
+    in
+    if lib.isList value then map one value else [ (one value) ];
+  toolArguments = [
+    "--property=User=rakazo"
+    "--property=Group=rakazo"
+    "--property=WorkingDirectory=${app}/apps/api"
+  ]
+  ++ lib.concatLists (lib.mapAttrsToList toProperties (lib.getAttrs sandboxKeys api.serviceConfig))
+  ++ map (c: "--property=LoadCredential=${c}") api.serviceConfig.LoadCredential
+  ++ lib.mapAttrsToList (n: v: "--setenv=${n}=${toString v}") (
+    lib.filterAttrs (n: v: v != null && n != "PATH") api.environment
+  );
+  # Inside that unit: export the secrets, then run the CLI. bootstrap-owner takes the
+  # password on stdin, so that it is in no unit property or command line.
+  toolEntry = pkgs.writeShellScript "rakazo-tool" ''
+    script=$1
+    shift
+    if [ "$script" = bootstrap-owner ]; then
+      IFS= read -r OWNER_PASSWORD
+      export OWNER_PASSWORD
+    fi
+    exec ${server.rakazoEnv}/bin/rakazo-env ${lib.concatStringsSep "," (fileNamesOf "api")} \
+      "$CREDENTIALS_DIRECTORY/secrets" ${
+        lib.concatMapStringsSep " " (n: "--credential ${n}") (lib.attrNames cfg.units.api.credentials)
+      } --database-url ${lib.escapeShellArg server.databaseUrlTemplate} -- \
+      ${nodejs}/bin/node --enable-source-maps "${app}/apps/api/dist/cli/$script.js" "$@"
+  '';
+
   # `rakazo status` and `rakazo logs` map service names to the Rakazo units.
   wrapper = pkgs.writeShellApplication {
     name = "rakazo";
@@ -130,8 +287,19 @@ let
         cat >&2 <<'EOF'
       usage: rakazo status
              rakazo logs [-f] <service>
+             rakazo first-account-link
+             rakazo bootstrap-owner <email>     (the password is read from stdin)
+             rakazo admin <command> [--json]    (rakazo admin help lists them)
       services: postgresql rakazo-migrate rakazo-api rakazo-worker rakazo-web rakazo-supervisor
       EOF
+      }
+      tool() {
+        if [ "$(id -u)" != 0 ]; then
+          echo "rakazo: the account tools read the server's secrets; run with sudo" >&2
+          exit 1
+        fi
+        exec systemd-run --quiet --collect --wait --pipe ${lib.escapeShellArgs toolArguments} \
+          ''${OWNER_EMAIL:+"--setenv=OWNER_EMAIL=$OWNER_EMAIL"} -- ${toolEntry} "$@"
       }
       case ''${1:-status} in
         status)
@@ -146,6 +314,24 @@ let
           case $service in rakazo-*|postgresql) ;; *) service=rakazo-$service ;; esac
           exec journalctl ''${follow:+"$follow"} -u "$service"
           ;;
+        first-account-link)
+          tool first-account-link
+          ;;
+        bootstrap-owner)
+          [ $# -eq 2 ] || { usage; exit 2; }
+          if [ -t 0 ]; then
+            read -rsp "Password (16 characters or more): " password
+            echo >&2
+          else
+            IFS= read -r password
+          fi
+          export OWNER_EMAIL=$2
+          printf '%s\n' "$password" | tool bootstrap-owner
+          ;;
+        admin)
+          shift
+          tool admin "$@"
+          ;;
         *)
           usage
           exit 2
@@ -154,17 +340,20 @@ let
     '';
   };
 
+  # The database dump comes from services.postgresqlBackup (which this unit starts);
+  # this adds the app data and keeps both, per run, in one folder.
+  pgBackup = config.services.postgresqlBackup;
   backup = pkgs.writeShellApplication {
     name = "rakazo-backup";
     runtimeInputs = [
-      config.services.postgresql.package
-      pkgs.util-linux
+      postgresql
     ]
     ++ (with pkgs; [
       coreutils
       findutils
       gnutar
       gzip
+      zstd
     ]);
     text = ''
       dir=${lib.escapeShellArg cfg.backup.dir}
@@ -176,10 +365,20 @@ let
       find "$dir" -mindepth 1 -maxdepth 1 -name '.partial-*' -exec rm -rf -- {} +
       install -d -m 700 "$tmp"
 
-      # The database's own superuser, over its socket, so the dump needs no password.
-      runuser -u postgres -- pg_dump --format=custom --no-owner --no-privileges rakazo \
-        >"$tmp/rakazo.dump"
-      pg_restore --list <"$tmp/rakazo.dump" >/dev/null
+      dump=${lib.escapeShellArg "${toString pgBackup.location}/rakazo.sql"}
+      compression=${pgBackup.compression}
+      case $compression in
+        none) cat "$dump" >"$tmp/rakazo.dump" ;;
+        gzip) gzip -dc "$dump.gz" >"$tmp/rakazo.dump" ;;
+        zstd) zstd -dc "$dump.zstd" >"$tmp/rakazo.dump" ;;
+      esac
+      # A custom-format dump can be listed; plain SQL (a host's own pgdumpOptions) ends
+      # with pg_dump's closing comment.
+      if [ "$(head -c 5 "$tmp/rakazo.dump")" = PGDMP ]; then
+        pg_restore --list <"$tmp/rakazo.dump" >/dev/null
+      else
+        tail -n 5 "$tmp/rakazo.dump" | grep -q 'dump complete'
+      fi
 
       # Bots write while this runs; tar exits 1 for "file changed as we read
       # it", which still yields a usable archive. Only 2 is fatal.
@@ -258,6 +457,19 @@ in
       '';
     };
 
+    publicUrl = mkOption {
+      type = types.str;
+      default = "http://127.0.0.1:${toString cfg.webPort}";
+      defaultText = lib.literalExpression ''"http://127.0.0.1:''${toString config.services.rakazo-nix.webPort}"'';
+      example = "https://rakazo.example.com";
+      description = ''
+        The origin browsers reach Rakazo at, without a path: sign-in, cookies and
+        links are made for it, and the web server accepts its host name. The web
+        server itself still listens on 127.0.0.1, so anything but the default needs
+        a reverse proxy or tunnel in front (see `cloudflare`).
+      '';
+    };
+
     webPort = mkOption {
       type = types.port;
       default = 5173;
@@ -330,18 +542,19 @@ in
       type = absolutePath;
       example = lib.literalExpression "config.age.secrets.rakazo-env.path";
       description = ''
-        The env file every secret comes from, decrypted at boot by agenix
-        (or sops-nix): POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, DATABASE_URL,
-        DATABASE_MIGRATION_URL, BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex),
-        SCREEN_PROXY_SECRET, SANDBOX_SUPERVISOR_TOKEN, plus any provider key
-        such as OPENROUTER_API_KEY. Write it once with
-        `rakazo-secrets generate <file>`, then encrypt it. It must be
-        root-owned and not readable by group or others.
+        The env file every secret comes from: POSTGRES_APP_PASSWORD (hex),
+        BETTER_AUTH_SECRET, ENCRYPTION_KEY (64 hex), SCREEN_PROXY_SECRET,
+        SANDBOX_SUPERVISOR_TOKEN, plus any provider key such as
+        OPENROUTER_API_KEY. How it gets there is up to you: agenix, sops-nix or a
+        file you put on the host. `rakazo-secrets generate <file>` writes one. It
+        must be outside the Nix store, root-owned, and not readable by group or
+        others.
 
-        The module never generates or derives anything. Each service reads only
-        the names upstream gives it, and the database owner's logins only in the
-        steps that need them. `rakazo-secrets validate` checks the file before
-        any service starts.
+        The module never generates a secret. Each service reads only the names
+        upstream gives it. The database logins are made on the host:
+        DATABASE_URL from POSTGRES_APP_PASSWORD, and the owner (migrations only)
+        by socket peer authentication, with no password.
+        `rakazo-secrets validate` checks the file before any service starts.
       '';
     };
 
@@ -387,12 +600,26 @@ in
     signups = {
       enable = mkOption {
         type = types.bool;
-        default = true;
+        default = false;
         description = ''
-          Whether new users may sign up. The first user to register becomes
-          the deployment owner. Rakazo reads this only on the API's very first
+          Whether anyone who reaches the web UI may sign up. Off by default: make
+          the first account with `rakazo first-account-link` or
+          `rakazo bootstrap-owner`. Rakazo reads this only on the API's very first
           start and stores it; changing it later has no effect (use the admin
           settings in the UI instead).
+        '';
+      };
+      firstAccountSetup = mkOption {
+        type = types.bool;
+        default =
+          !cfg.signups.enable
+          && (publicScheme == "https" || publicIsLoopback)
+          && (cfg.extraSettings.AUTH_PASSWORD_ENABLED or "true") != "false"
+          && (cfg.extraSettings.SIGNUPS_ENABLED or "false") != "true";
+        defaultText = lib.literalMD "true with signups off, password sign-in on, and an https or loopback `publicUrl`";
+        description = ''
+          Let `rakazo first-account-link` print a one-time link (15 minutes) that
+          creates the first account. It closes for good once any account exists.
         '';
       };
       allowlist = mkOption {
@@ -438,11 +665,41 @@ in
       '';
     };
 
+    # python-devops-nix's migrate.{enable,snapshot,rollbackOnFailure,snapshotRetention},
+    # as the sibling products name them. A submodule, because the library is a module
+    # argument, which an option's name must not depend on.
+    migrate = mkOption {
+      default = { };
+      description = "Migrating the database when a new build is deployed.";
+      type = types.submodule {
+        options =
+          nixosLib.migrate.options {
+            what = "the migrations (rakazo-migrate.service, before the api and worker start, which do not if it fails)";
+            dumpTool = "pg_dump, custom format";
+            where = "in `<stateDir>/premigrate`";
+          }
+          // {
+            timeout = mkOption {
+              type = types.str;
+              default = "infinity";
+              example = "1h";
+              description = ''
+                TimeoutStartSec for rakazo-migrate.service. Killing a migration part-way
+                also kills the rollback, so by default nothing does.
+              '';
+            };
+          };
+      };
+    };
+
     backup = {
       enable = mkOption {
         type = types.bool;
         default = true;
-        description = "Daily local backups of the database and app data.";
+        description = ''
+          Daily local backups of the database (through `services.postgresqlBackup`) and
+          the app data.
+        '';
       };
       dir = mkOption {
         type = absolutePath;
@@ -459,6 +716,21 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # api, worker and supervisor run as `rakazo`, which owns the app data. The web
+    # server and the migration, which have no use for it, get users of their own.
+    users.users.rakazo-web = {
+      isSystemUser = true;
+      group = "rakazo-web";
+      description = "Rakazo's web server";
+    };
+    users.groups.rakazo-web = { };
+    users.users.rakazo-migrate = {
+      isSystemUser = true;
+      group = "rakazo-migrate";
+      description = "Rakazo's database migrations";
+    };
+    users.groups.rakazo-migrate = { };
+
     users.users.rakazo = {
       isSystemUser = true;
       group = "rakazo";
@@ -470,15 +742,19 @@ in
 
     services.postgresql = {
       enable = true;
-      package = pkgs.postgresql_16;
-      enableTCPIP = true;
-      # Loopback only. Password logins on loopback; the local socket is for the
-      # database's own superuser (the backup, and the owner's password setup).
-      settings.listen_addresses = lib.mkForce "127.0.0.1,::1";
-      authentication = lib.mkOverride 10 ''
-        local all all peer
-        host all all 127.0.0.1/32 scram-sha-256
-        host all all ::1/128 scram-sha-256
+      # Over the module default that follows system.stateVersion; a plain
+      # `services.postgresql.package` of the host's own still wins.
+      package = lib.mkOverride 900 pkgs.postgresql_18;
+      # Rakazo's two roles only; everything else keeps the host's and NixOS's rules.
+      # The owner (`rakazo`) logs in over the socket from the migration's own user,
+      # and nowhere else: not from the `rakazo` user the api and worker run as.
+      authentication = lib.mkBefore ''
+        local all rakazo peer map=rakazo-owner
+        host all rakazo all reject
+        local rakazo rakazo_app scram-sha-256
+      '';
+      identMap = ''
+        rakazo-owner rakazo-migrate rakazo
       '';
       ensureDatabases = [ "rakazo" ];
       ensureUsers = [
@@ -493,6 +769,13 @@ in
           };
         }
       ];
+    };
+
+    services.postgresqlBackup = lib.mkIf cfg.backup.enable {
+      enable = true;
+      databases = [ "rakazo" ];
+      pgdumpOptions = lib.mkDefault "--format=custom";
+      compression = lib.mkDefault "none";
     };
 
     # CVE-2026-98432 host mitigation (see the hostTcpMitigation option).
@@ -518,43 +801,26 @@ in
       rakazo-secrets-valid = {
         description = "Check Rakazo's secrets file";
         partOf = [ "rakazo.target" ];
-        before = [
-          "rakazo-db-password.service"
-          "rakazo-migrate.service"
-        ];
+        before = [ "rakazo-migrate.service" ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${rakazo-secrets}/bin/rakazo-secrets validate ${cfg.secretsFile}";
-        };
-      };
-
-      # The owner's password, set on every start so the migration login matches the file.
-      rakazo-db-password = {
-        description = "Set the Rakazo database owner's password";
-        partOf = [ "rakazo.target" ];
-        requires = [ "postgresql.service" ];
-        after = [
-          "postgresql.service"
-          "postgresql-setup.service"
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          User = "postgres";
         }
-        // secretsFor "db-password" [ "POSTGRES_PASSWORD" ] "${setDbPassword}/bin/rakazo-db-password";
+        // harden { };
       };
 
-      # Creates the schema and the runtime login. Runs before the API and worker start
-      # and once per stack start, never on its own.
+      # Creates the schema and the runtime login, behind a snapshot that a failure is
+      # rolled back to. The API and worker require it, so they stop before it runs again
+      # and stay down if it fails.
       rakazo-migrate = {
         description = "Migrate Rakazo's database";
         partOf = [ "rakazo.target" ];
         requires = [
-          "rakazo-db-password.service"
+          "postgresql.service"
           "rakazo-secrets-valid.service"
         ];
         after = [
-          "rakazo-db-password.service"
+          "postgresql.target"
           "rakazo-secrets-valid.service"
         ];
         environment = {
@@ -562,26 +828,27 @@ in
           RAKAZO_ENV_FILE = "none";
           RAKAZO_DB_PACKAGE_DIR = "${app}/packages/db";
           PRISMA_SCHEMA_ENGINE_BINARY = "${pkgs.prisma-engines}/bin/schema-engine";
+          DATABASE_MIGRATION_URL = migrationUrl;
         }
         // cfg.units.migrate.environment;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          User = "rakazo";
-          Group = "rakazo";
+          User = "rakazo-migrate";
+          Group = "rakazo-migrate";
           WorkingDirectory = "${app}/apps/api";
-          TimeoutStartSec = "30min";
+          TimeoutStartSec = cfg.migrate.timeout;
         }
-        // secretsFor "migrate" [
-          "DATABASE_URL"
-          "DATABASE_MIGRATION_URL"
-        ] "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js";
+        // hardenNode [ snapshotDir ]
+        // secretsFor "migrate" [ "DATABASE_URL" ] (
+          if cfg.migrate.enable then lib.getExe migrateFlow else "${pkgs.coreutils}/bin/true"
+        );
       };
 
       rakazo-api = {
         description = "Rakazo API";
         partOf = [ "rakazo.target" ];
-        requires = [ "rakazo-migrate.service" ];
+        requires = lib.optional cfg.migrate.enable "rakazo-migrate.service";
         after = [ "rakazo-migrate.service" ];
         environment = apiEnvironment;
         serviceConfig = {
@@ -594,7 +861,9 @@ in
           TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
           # Stop on SIGUSR2 so a run in progress can drain (upstream's stop signal).
           KillSignal = "SIGUSR2";
+          TimeoutStopSec = "600s";
         }
+        // hardenNode [ dataDir ]
         //
           secretsFor "api" (fileNamesOf "api")
             "${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/index.js";
@@ -603,20 +872,50 @@ in
       rakazo-worker = {
         description = "Rakazo background worker";
         partOf = [ "rakazo.target" ];
-        requires = [ "rakazo-migrate.service" ];
+        requires = lib.optional cfg.migrate.enable "rakazo-migrate.service";
         after = [ "rakazo-migrate.service" ];
         environment = workerEnvironment;
         serviceConfig = {
           User = "rakazo";
           Group = "rakazo";
           WorkingDirectory = app;
+          ExecStartPost = "${waitWorker}";
           Restart = "on-failure";
           RestartSec = 5;
-          KillSignal = "SIGUSR2";
+          TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
+          # The worker drains on SIGTERM, systemd's default. (It does not handle
+          # the api's SIGUSR2, which would kill it where it stands.)
+          TimeoutStopSec = "600s";
         }
+        // hardenNode [ dataDir ]
         //
           secretsFor "worker" (fileNamesOf "worker")
             "${nodejs}/bin/node --enable-source-maps --max-semi-space-size=64 ${app}/apps/worker/dist/index.js";
+      };
+
+      rakazo-worker-health = {
+        description = "Check the Rakazo worker's heartbeat";
+        # The heartbeat is a file in the worker's private /tmp.
+        unitConfig = {
+          JoinsNamespaceOf = "rakazo-worker.service";
+          OnFailure = "rakazo-worker-restart.service";
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          User = "rakazo";
+          Group = "rakazo";
+          ExecStart = "${watchWorker}";
+        }
+        // hardenNode [ ];
+      };
+
+      rakazo-worker-restart = {
+        description = "Restart an unhealthy Rakazo worker";
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.systemd}/bin/systemctl try-restart --no-block rakazo-worker.service";
+        }
+        // harden { };
       };
 
       rakazo-web = {
@@ -626,17 +925,18 @@ in
         after = [ "rakazo-api.service" ];
         environment = webEnvironment;
         serviceConfig = {
-          User = "rakazo";
-          Group = "rakazo";
+          User = "rakazo-web";
+          Group = "rakazo-web";
           WorkingDirectory = "${app}/apps/web";
           # The asset archive is written inside the (read-only) package; bind the
           # state folder over the directory the package ships for it.
           BindPaths = [ "${webAssetsDir}:${app}/apps/web/asset-archive" ];
-          ExecStartPost = "${waitHttp}/bin/rakazo-wait-http ${webOrigin}/";
+          ExecStartPost = "${waitHttp}/bin/rakazo-wait-http ${localWebUrl}/";
           Restart = "on-failure";
           RestartSec = 5;
           TimeoutStartSec = "${toString (cfg.startTimeout + 30)}s";
         }
+        // hardenNode [ webAssetsDir ]
         // secretsFor "web" (fileNamesOf "web") "${nodejs}/bin/node ${app}/apps/web/dist-server/index.js";
       };
 
@@ -654,17 +954,50 @@ in
           ExecStart = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
           ExecReload = "${pkgs.nftables}/bin/nft -f ${tcpMitigation}";
           ExecStop = "${pkgs.nftables}/bin/nft delete table ip rakazo-tcp-options";
+        }
+        // harden {
+          capabilities = [ "CAP_NET_ADMIN" ];
+          addressFamilies = [
+            "AF_UNIX"
+            "AF_NETLINK"
+          ];
         };
       };
 
       rakazo-backup = lib.mkIf cfg.backup.enable {
         description = "Back up Rakazo's database and app data";
-        after = [ "rakazo.target" ];
+        requires = [ "postgresqlBackup-rakazo.service" ];
+        after = [
+          "postgresqlBackup-rakazo.service"
+          "rakazo.target"
+        ];
         serviceConfig = {
           Type = "oneshot";
           UMask = "0077";
           ExecStart = "${backup}/bin/rakazo-backup";
+        }
+        // harden {
+          readWritePaths = [ cfg.backup.dir ];
+          # Reads the app data and the dump, which belong to other users.
+          capabilities = [ "CAP_DAC_READ_SEARCH" ];
         };
+      };
+
+      postgresqlBackup-rakazo = lib.mkIf cfg.backup.enable {
+        serviceConfig = harden {
+          readWritePaths = [ (toString pgBackup.location) ];
+          # The server's own user: leave its shared memory alone.
+          overrides.RemoveIPC = false;
+        };
+      };
+    };
+
+    systemd.timers.rakazo-worker-health = {
+      wantedBy = [ "rakazo.target" ];
+      partOf = [ "rakazo.target" ];
+      timerConfig = {
+        OnActiveSec = "2min";
+        OnUnitActiveSec = "1min";
       };
     };
 
@@ -681,7 +1014,9 @@ in
       "d ${cfg.stateDir} 0755 root root -"
       "d ${dataDir} 0700 rakazo rakazo -"
       "Z ${dataDir} - rakazo rakazo -"
-      "d ${webAssetsDir} 0700 rakazo rakazo -"
+      "d ${webAssetsDir} 0700 rakazo-web rakazo-web -"
+      "Z ${webAssetsDir} - rakazo-web rakazo-web -"
+      "d ${snapshotDir} 0700 rakazo-migrate rakazo-migrate -"
     ]
     ++ lib.optional cfg.backup.enable "d ${cfg.backup.dir} 0755 root root -";
 
@@ -705,6 +1040,14 @@ in
           bot computer image and the server must come from the same commit:
           run rakazo-update in this repo to move both together, or point
           services.rakazo-nix.upstream at the commit image-lock.json records.
+        '';
+      }
+      {
+        assertion = publicUrlMatch != null;
+        message = ''
+          services.rakazo-nix.publicUrl must be an origin such as
+          "https://rakazo.example.com": a scheme, a host and an optional port,
+          with no path or trailing slash.
         '';
       }
       {
