@@ -38,9 +38,10 @@ def interpolate(text, overrides):
             if text[j] == "}":
                 depth -= 1
             j += 1
-        name, op, rest = re.match(
-            r"(\w+)(:-|:\?)?(.*)$", text[i + 2 : j - 1], re.DOTALL
-        ).groups()
+        reference = re.match(r"(\w+)(:-|:\?)?(.*)$", text[i + 2 : j - 1], re.DOTALL)
+        if reference is None:
+            raise ValueError(f"not a variable reference: {text[i:j]}")
+        name, op, rest = reference.groups()
         if op == ":?":
             raise Required(name)
         value = overrides.get(name)
