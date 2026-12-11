@@ -7,8 +7,8 @@ computers.
 ## Done
 
 - Native module: PostgreSQL 16, the secrets check, the owner password step, the migration unit, the
-  API, worker, web UI and supervisor, and `rakazo.target` (`modules/rakazo.nix`).
-- The server is built from the pinned pnpm lock (`pkgs/rakazo/default.nix`).
+  API, worker, web UI and supervisor, and `rakazo.target` (`modules/nixos.nix`).
+- The server is built from the pinned pnpm lock (`pkgs/server/default.nix`).
 - The bot computer image is pinned by digest in `image-lock.json` and loaded by `rakazo-computer-image`.
 - `rakazo-check` checks Docker, the secrets file, the units, health, the computer image, backups and
   Beeper.

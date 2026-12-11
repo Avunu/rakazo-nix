@@ -16,7 +16,7 @@ the bot computers: the supervisor starts each one as a Docker container. Nothing
   download fails the build and never touches the running stack.
 - **Rollback from the Nix store.** The server and the bot computer image live in `/nix/store`, so
   going back a generation brings back the previous ones without a registry.
-- **Upstream changes can't slip in.** `modules/manifest.nix` records the environment each upstream
+- **Upstream changes can't slip in.** `lib/manifest.nix` records the environment each upstream
   service reads, taken from upstream's Compose file at the pinned commit. `nix flake check` fails if
   that file says something else, and `rakazo-update` refuses to move the pin to a commit that does.
 - **Secrets stay out of Nix.** Everything in your NixOS config ends up in `/nix/store`, which any
@@ -137,7 +137,7 @@ The two URLs are written out because Nix can't build them without putting a pass
 `rakazo-secrets generate` writes them for you, and rewrites them if they don't match the passwords.
 
 **Each service gets only what it reads.** `rakazo-env` passes a unit only the names that
-`modules/manifest.nix` lists for its service. A name no service lists is never passed to any unit.
+`lib/manifest.nix` lists for its service. A name no service lists is never passed to any unit.
 So only `rakazo-migrate` gets the owner login, only the owner password step (which runs as
 `postgres`) gets `POSTGRES_PASSWORD`, and the worker never sees `BETTER_AUTH_SECRET`.
 
@@ -524,8 +524,8 @@ any. `rakazo-update` only moves you to a commit whose images exist.
 
 If upstream changed its Compose file (a new variable, a new service, a changed health check...), the
 pin doesn't move. `rakazo-update` prints a diff grouped by service and field, and leaves your files
-as they were. That diff is your to-do list: change `modules/manifest.nix` to match (and
-`modules/rakazo.nix` if a new field needs wiring up), run `nix flake check` until `compose-drift`
+as they were. That diff is your to-do list: change `lib/manifest.nix` to match (and
+`modules/nixos.nix` if a new field needs wiring up), run `nix flake check` until `compose-drift`
 agrees, and run `rakazo-update` again. The drift check itself also runs in `nix flake check`, so a
 manifest that has fallen behind never goes unnoticed.
 
@@ -622,7 +622,7 @@ The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL` and `RAKAZO_L
   forces every assertion.
 - `rakazo-check` and `rakazo-secrets` run against fakes: a fake Docker socket and fake web and API
   servers for `rakazo-check`.
-- `compose-drift` compares upstream's pinned Compose file with `modules/manifest.nix`.
+- `compose-drift` compares upstream's pinned Compose file with `lib/manifest.nix`.
   `compose-drift-detects` feeds the check modified copies and expects it to fail.
 - `computer-isolation` boots a VM with real Docker next to a "LAN" VM, and checks that bot networks
   reach the internet and DNS but not the host or the LAN.
@@ -638,7 +638,7 @@ machine.
 
 ## License
 
-[MIT](./LICENSE) covers this repository's packaging. `modules/manifest.nix` is derived from
+[MIT](./LICENSE) covers this repository's packaging. `lib/manifest.nix` is derived from
 upstream Rakazo (see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)), and the software this
 repository builds or fetches keeps its own licence. This project is not affiliated with or
 endorsed by the Rakazo project.

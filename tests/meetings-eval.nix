@@ -4,7 +4,7 @@
 {
   nixpkgs,
   system,
-  meetingsModule,
+  nixosModules,
   writeText,
 }:
 let
@@ -13,7 +13,7 @@ let
     (nixpkgs.lib.nixosSystem {
       inherit system;
       modules = [
-        meetingsModule
+        nixosModules.desktop
         {
           boot.loader.grub.device = "nodev";
           fileSystems."/" = {

@@ -5,7 +5,7 @@
 {
   testers,
   writeShellScriptBin,
-  meetingsModule,
+  nixosModules,
 }:
 let
   # Stands in for whisperx: records whether it got the token and whether it
@@ -30,7 +30,7 @@ in
 testers.runNixOSTest {
   name = "meetings-service";
   nodes.machine = {
-    imports = [ meetingsModule ];
+    imports = [ nixosModules.desktop ];
     users.users.alice = {
       isNormalUser = true;
     };

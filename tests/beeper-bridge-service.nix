@@ -6,8 +6,8 @@
   python3,
   writeText,
   callPackage,
-  rakazoModule,
-  standin ? callPackage ./standin-image.nix { },
+  nixosModules,
+  standin ? callPackage ./support/standin-image.nix { },
 }:
 let
   # Answers introspection with the scope in /run/fake-scope, and one route.
@@ -47,8 +47,8 @@ testers.runNixOSTest {
     { lib, ... }:
     {
       imports = [
-        rakazoModule
-        ./test-secrets.nix
+        nixosModules.server
+        ./support/test-secrets.nix
       ];
       services.rakazo = {
         enable = true;

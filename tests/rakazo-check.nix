@@ -29,7 +29,7 @@ runCommand "rakazo-check-test"
     serve() {
       local routes; routes=$(mktemp)
       echo "$2" >"$routes"
-      python3 ${./fake-server.py} "$1" "$routes" &
+      python3 ${./support/fake-server.py} "$1" "$routes" &
       servers+=($!)
       for _ in $(seq 50); do
         case $1 in

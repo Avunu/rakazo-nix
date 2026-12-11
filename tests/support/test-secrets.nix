@@ -4,7 +4,7 @@
 # `services.rakazo.secretsFile` at it. The bridge key is made the same way.
 { pkgs, ... }:
 let
-  rakazo-secrets = pkgs.callPackage ../pkgs/rakazo-secrets.nix { };
+  rakazo-secrets = pkgs.callPackage ../../pkgs/rakazo-secrets.nix { };
   dir = "/var/lib/rakazo-test-secrets";
   # The units that read the secrets file, before any of them starts.
   readers = [

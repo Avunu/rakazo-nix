@@ -11,7 +11,7 @@ let
   inherit (lib) mkOption types;
 
   # The server: Rakazo's api, worker, web and sandbox supervisor, built from its pnpm lock
-  # (pkgs/rakazo/default.nix). The flake sets it.
+  # (pkgs/server/default.nix). The flake sets it.
   app = cfg.package;
   nodejs = pkgs.nodejs_24;
 
@@ -26,7 +26,7 @@ let
   # The Compose translation: upstream's environment for each service, by variable name. The
   # native services start from these values and replace the container-only ones (paths,
   # host names) below. The drift check keeps this in step with the Compose file.
-  manifest = import ./manifest.nix {
+  manifest = import ../lib/manifest.nix {
     inherit (cfg) webPort apiPort;
     computerMemory = cfg.computer.memory;
     computerCpus = toString cfg.computer.cpus;
@@ -373,7 +373,7 @@ in
       type = types.package;
       description = ''
         Rakazo's server (api, worker, web and the sandbox supervisor) built from
-        the upstream pnpm lock. The flake sets it to `packages.rakazo-server`.
+        the upstream pnpm lock. The flake sets it to `packages.server`.
       '';
     };
 

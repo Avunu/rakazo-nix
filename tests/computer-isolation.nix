@@ -7,8 +7,8 @@
   dockerTools,
   busybox,
   callPackage,
-  rakazoModule,
-  standin ? callPackage ./standin-image.nix { },
+  nixosModules,
+  standin ? callPackage ./support/standin-image.nix { },
 }:
 let
   probe = dockerTools.buildImage {
@@ -32,8 +32,8 @@ testers.runNixOSTest {
     { lib, nodes, ... }:
     {
       imports = [
-        rakazoModule
-        ./test-secrets.nix
+        nixosModules.server
+        ./support/test-secrets.nix
       ];
       services.rakazo = {
         enable = true;

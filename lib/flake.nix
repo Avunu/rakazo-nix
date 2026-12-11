@@ -1,0 +1,80 @@
+# The flake's outputs, as a flake-parts module. Nothing here names a package, a check or a
+# template: they are found in pkgs/, tests/ and templates/ (lib/entries.nix), and further
+# flake-parts modules in parts/.
+{
+  self,
+  inputs,
+  lib,
+  ...
+}:
+let
+  entries = import ./entries.nix lib;
+
+  # What the modules get as the `rakazoNix` argument. Keyed, so a host that imports both
+  # the server and the desktop module gets it once.
+  moduleArgs = {
+    key = "rakazo-nix#module-args";
+    _module.args.rakazoNix = { inherit inputs self; };
+  };
+in
+{
+  imports = lib.attrValues (entries ../parts);
+
+  # The server is built for x86_64-linux only.
+  systems = [ "x86_64-linux" ];
+
+  flake = {
+    flakeModules.default = ../modules/flake-module.nix;
+
+    nixosModules = {
+      server =
+        { lib, pkgs, ... }:
+        {
+          key = "rakazo-nix#server";
+          imports = [
+            moduleArgs
+            ../modules/nixos.nix
+          ];
+          services.rakazo.upstream = lib.mkDefault inputs.rakazo;
+          services.rakazo.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.server;
+        };
+      desktop = {
+        key = "rakazo-nix#desktop";
+        imports = [
+          moduleArgs
+          ../modules/desktop
+        ];
+      };
+      default = self.nixosModules.server;
+    };
+
+    lib.mkFlake = import ./mk-flake.nix self;
+
+    templates = lib.mapAttrs (_: path: {
+      inherit path;
+      inherit (import (path + "/flake.nix")) description;
+    }) (entries ../templates);
+  };
+
+  perSystem =
+    { pkgs, system, ... }:
+    let
+      inherit (import ./packages.nix inputs pkgs) scope packages;
+      # What a check in tests/ may name as an argument, besides packages and pkgs.
+      testScope = scope.overrideScope (
+        _: _: {
+          inherit (inputs) nixpkgs;
+          inherit (self) nixosModules;
+          inherit system;
+        }
+      );
+      checks = lib.mapAttrs (_: path: testScope.callPackage path { }) (entries ../tests);
+    in
+    {
+      packages = packages // {
+        default = packages.rakazo-check;
+      };
+      # Every package is built too, so its own tests and shellcheck run.
+      checks = checks // lib.mapAttrs' (name: lib.nameValuePair "package-${name}") packages;
+    };
+}

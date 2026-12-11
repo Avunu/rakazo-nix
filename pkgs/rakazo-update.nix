@@ -31,7 +31,7 @@ writeShellApplication {
     The server itself is built from the commit's pnpm lock, so moving flake.lock
     moves it.
 
-    If upstream's Compose file no longer matches modules/manifest.nix it refuses,
+    If upstream's Compose file no longer matches lib/manifest.nix it refuses,
     prints the difference and puts both files back byte for byte. Any other
     failure does the same. It never commits, pushes or rebuilds, and needs no root.
     EOF
@@ -197,7 +197,7 @@ writeShellApplication {
       else
         echo "$drift" >&2
       fi
-      die "refusing to move to $target: its Compose file no longer matches modules/manifest.nix (above).
+      die "refusing to move to $target: its Compose file no longer matches lib/manifest.nix (above).
     Update the manifest, then run rakazo-update again."
     fi
 

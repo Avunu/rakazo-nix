@@ -7,8 +7,8 @@
   testers,
   dockerTools,
   busybox,
-  rakazoModule,
-  imageLock ? builtins.fromJSON (builtins.readFile ../image-lock.json),
+  nixosModules,
+  imageLock,
 }:
 let
   computer = imageLock.images.computer;
@@ -24,8 +24,8 @@ testers.runNixOSTest {
 
   nodes.machine = {
     imports = [
-      rakazoModule
-      ./test-secrets.nix
+      nixosModules.server
+      ./support/test-secrets.nix
     ];
     virtualisation = {
       memorySize = 6144;

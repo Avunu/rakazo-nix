@@ -3,15 +3,15 @@
 {
   lib,
   nixpkgs,
-  rakazoModule,
+  nixosModules,
   runCommand,
   system,
-  upstreamRev,
   # The image lock, at the repo root. Kept in sync with the module's copy by
   # the lock/upstream assertion this file checks.
-  imageLock ? builtins.fromJSON (builtins.readFile ../image-lock.json),
+  imageLock,
 }:
 let
+  rakazoModule = nixosModules.server;
   secretsFile = "/run/agenix/rakazo.env";
 
   evalHostWith =

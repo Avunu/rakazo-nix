@@ -24,8 +24,8 @@ let
   home = config.users.users.${cfg.user}.home;
   group = config.users.users.${cfg.user}.group;
 
-  meeting-transcribe = pkgs.callPackage ../pkgs/meeting-transcribe.nix { };
-  meeting-notify = pkgs.callPackage ../pkgs/meeting-notify.nix { };
+  meeting-transcribe = pkgs.callPackage ../../pkgs/meeting-transcribe.nix { };
+  meeting-notify = pkgs.callPackage ../../pkgs/meeting-notify.nix { };
 
   # As in rakazo.nix: a string, so a secret file is never copied into the
   # world-readable Nix store.
@@ -118,7 +118,7 @@ in
 
   config = mkIf cfg.enable {
     environment.systemPackages = lib.optional cfg.recorder.enable (
-      pkgs.callPackage ../pkgs/meeting-record.nix { inherit (cfg) baseDir; inherit (cfg.recorder) voiceModel; }
+      pkgs.callPackage ../../pkgs/meeting-record.nix { inherit (cfg) baseDir; inherit (cfg.recorder) voiceModel; }
     );
     # Only some share/ folders reach /run/current-system/sw by default. This
     # puts the bar plugin at /run/current-system/sw/share/noctalia-plugins,

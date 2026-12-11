@@ -296,12 +296,12 @@ def main():
     if not drift:
         print("compose-drift: the manifest matches upstream's Compose file")
         return 0
-    print("compose-drift: upstream's Compose file at the pinned commit differs from modules/manifest.nix\n")
+    print("compose-drift: upstream's Compose file at the pinned commit differs from lib/manifest.nix\n")
     for group, lines in drift.items():
         print(group)
         for line in lines:
             print(f"  {line}")
-    print("\nUpdate modules/manifest.nix (and the module if a new field needs wiring), then run again.")
+    print("\nUpdate lib/manifest.nix (and the module if a new field needs wiring), then run again.")
     return 1
 
 
