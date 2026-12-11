@@ -1,0 +1,120 @@
+name: check
+
+# `flake` is everything this repository asserts about itself, the VM tests included, so
+# CI and a laptop measure the same tree; `lint` is every prek hook with no nix. Mark
+# `lint`, `flake` and `pr-policy` required on `main`: auto-merge is only as safe as that.
+#
+# A failed `flake` uploads the failed derivations and the end of their logs, and `report`
+# comments them on the pull request. release.yml and upstream-update.yml dispatch this on
+# their pull requests, whose GITHUB_TOKEN push raises no event.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    permissions:
+      contents: read # the checkout
+    steps:
+      # A self-hosted runner reuses $RUNNER_TEMP and the workspace, and an interrupted job
+      # leaves read-only files there (copies out of the Nix store) that the runner's cleanup
+      # and checkout cannot remove: clear $RUNNER_TEMP, keeping the runner's _* files, and
+      # make the workspace writable for checkout to clean.
+      - if: runner.environment != 'github-hosted'
+        name: Clear what an earlier job left in the runner's temp dir and workspace
+        working-directory: ${{ runner.temp }}
+        run: |
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' ! -type l -exec chmod -R u+w {} +
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
+          if [ -d "$GITHUB_WORKSPACE" ]; then
+            find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+w {} +
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `prek run --all-files --show-diff-on-failure`: a hook that rewrites a file fails the
+      # job, so what merges is what the hooks would have left.
+      - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+
+  flake:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    permissions:
+      contents: read # the checkout
+    steps:
+      # A self-hosted runner reuses $RUNNER_TEMP and the workspace, and an interrupted job
+      # leaves read-only files there (copies out of the Nix store) that the runner's cleanup
+      # and checkout cannot remove: clear $RUNNER_TEMP, keeping the runner's _* files, and
+      # make the workspace writable for checkout to clean.
+      - if: runner.environment != 'github-hosted'
+        name: Clear what an earlier job left in the runner's temp dir and workspace
+        working-directory: ${{ runner.temp }}
+        run: |
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' ! -type l -exec chmod -R u+w {} +
+          find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
+          if [ -d "$GITHUB_WORKSPACE" ]; then
+            find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+w {} +
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `determinate: false`: no Determinate-only settings here. `kvm` stays at its default,
+      # so the daemon advertises the `kvm` system feature the VM tests need.
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: runner.environment == 'github-hosted'
+        with:
+          determinate: false
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        if: runner.environment == 'github-hosted'
+        with:
+          diagnostic-endpoint: ""
+          use-flakehub: false
+
+      - name: nix flake check
+        shell: bash # -o pipefail, through the tee
+        run: nix flake check -L 2>&1 | tee "$RUNNER_TEMP/nix.log"
+
+      - if: failure()
+        uses: Avunu/python-devops-nix/.github/actions/nix-failures@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+        with:
+          log: ${{ runner.temp }}/nix.log
+          title: flake
+          output: ${{ runner.temp }}/failures/flake.md
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failures-flake
+          path: ${{ runner.temp }}/failures/flake.md
+          if-no-files-found: ignore
+
+  report:
+    needs: [lint, flake]
+    # `!cancelled()`: a run a newer push superseded has nothing to say. A fork's pull
+    # request gets a read-only token, so no comment. A dispatched run finds its pull
+    # request by branch.
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # the comment
+    steps:
+      - uses: Avunu/python-devops-nix/.github/actions/check-report@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+        with:
+          needs: ${{ toJSON(needs) }}
