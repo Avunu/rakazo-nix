@@ -24,5 +24,23 @@ runCommand "rakazo-env-test" { nativeBuildInputs = [ rakazo-env ]; } ''
     failed "a missing credential must stop the unit"
   fi
 
+  # The last assignment wins and quotes are dropped, as validate reads the file.
+  appkey=POSTGRES_APP_PASSWORD
+  printf '%s\n' 'TWICE=first' 'TWICE="second"' "SINGLE='a b'" "$appkey=\"abc123\"" >more.env
+  rakazo-env TWICE,SINGLE more.env -- env >out
+  grep -qx 'TWICE=second' out || failed "the last assignment did not win"
+  grep -qx 'SINGLE=a b' out || failed "quotes were kept"
+  grep -q '^POSTGRES_APP_PASSWORD=' out && failed "the app password leaked"
+
+  # DATABASE_URL is made from the password, unless something else set it.
+  url='postgres://u:{password}@localhost/db?host=/run/postgresql'
+  [ "$(rakazo-env X more.env --database-url "$url" -- printenv DATABASE_URL)" = \
+    'postgres://u:abc123@localhost/db?host=/run/postgresql' ] || failed "DATABASE_URL was not made"
+  [ "$(DATABASE_URL=mine rakazo-env X more.env --database-url "$url" -- printenv DATABASE_URL)" = mine ] ||
+    failed "DATABASE_URL was overwritten"
+  if rakazo-env X secrets.env --database-url "$url" -- true 2>/dev/null; then
+    failed "a missing app password must stop the unit"
+  fi
+
   touch $out
 ''
