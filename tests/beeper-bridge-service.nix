@@ -105,6 +105,15 @@ testers.runNixOSTest {
         names = {t["name"] for t in json.loads(out)["result"]["tools"]}
         assert "list_accounts" in names and not any("send" in n for n in names), names
 
+    with subtest("it answers under the tailnet name `tailscale serve` passes on as Host"):
+        status = machine.succeed(
+            rpc.format(
+                auth=f"-H 'authorization: Bearer {key}' -H 'host: workstation.example.ts.net:8443'",
+                body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            )
+        ).strip()
+        assert status == "200", status
+
     with subtest("tools reach Beeper through the sandbox"):
         status, out = call(
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_accounts", "arguments": {}}},
