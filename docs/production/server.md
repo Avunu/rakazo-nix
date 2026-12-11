@@ -1,6 +1,6 @@
 ---
 title: Running the server
-description: Run Rakazo as native systemd services on NixOS: units, users, secrets, migrations and upgrades.
+description: "Run Rakazo as native systemd services on NixOS: units, users, secrets, migrations and upgrades."
 nav_title: Server
 order: 14
 tags: [production, server]
