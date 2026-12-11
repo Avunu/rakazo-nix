@@ -340,6 +340,15 @@ in
           };
         };
         networking.nftables.enable = lib.mkDefault true;
+        # With br_netfilter loaded (Incus's NixOS module loads it), bridged packets also run
+        # through the host's inet chains, where conntrack marks a DHCP request invalid and the
+        # firewall drops it, so a computer gets no address. Incus filters with its own nftables
+        # bridge rules and does not need it. In a container the host's setting applies.
+        boot.kernel.sysctl = lib.mkIf (!config.boot.isContainer) {
+          "net.bridge.bridge-nf-call-iptables" = 0;
+          "net.bridge.bridge-nf-call-ip6tables" = 0;
+          "net.bridge.bridge-nf-call-arptables" = 0;
+        };
         # DHCP and DNS from the bridge. Without them a computer gets no address.
         networking.firewall.interfaces.${inc.bridge.name} = {
           allowedUDPPorts = [
