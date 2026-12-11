@@ -1,2 +1,2 @@
-# Ruff's defaults, with python-devops-nix's floor (checks.shared-config compares it).
+# Ruff's defaults, with devops-nix's floor (checks.shared-config compares it).
 target-version = "py311"

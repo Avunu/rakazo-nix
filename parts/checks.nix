@@ -1,4 +1,4 @@
-# What this repository asserts about its own files, from python-devops-nix's lib.checks
+# What this repository asserts about its own files, from devops-nix's lib.checks
 # (its docs/conventions.md), and the workflows' own linters.
 #
 # Not here: `lib.checks.conventions`' env-vars and the option and flag checks. They hold a
@@ -9,7 +9,7 @@
   perSystem =
     { pkgs, system, ... }:
     let
-      base = inputs.python-devops-nix.lib.checks;
+      base = inputs.devops-nix.lib.checks;
       repository = {
         inherit pkgs;
         src = self;

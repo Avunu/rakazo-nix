@@ -1,6 +1,6 @@
 name: Dependabot auto-merge
 
-# Dependabot pull requests, through python-devops-nix's reusable workflows. The nix and
+# Dependabot pull requests, through devops-nix's reusable workflows. The nix and
 # pre-commit ones auto-merge; GitHub merges once every *required* check passes, so a bump
 # that breaks something stays open. The github-actions ones are reviewed by a person
 # (exclude-ecosystems): the actions run in jobs that can write to this repository and
@@ -29,7 +29,7 @@ jobs:
     permissions:
       contents: write # gh pr merge --auto
       pull-requests: write # gh pr merge --auto
-    uses: Avunu/python-devops-nix/.github/workflows/dependabot-auto-merge.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+    uses: Avunu/devops-nix/.github/workflows/dependabot-auto-merge.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
     with:
       exclude-ecosystems: github_actions
       review-dependencies: >-
@@ -47,7 +47,7 @@ jobs:
       contents: write # update-branch without the App
       pull-requests: write # update-branch
       actions: write # without the App, dispatch the required checks on the new head
-    uses: Avunu/python-devops-nix/.github/workflows/dependabot-update-branches.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
+    uses: Avunu/devops-nix/.github/workflows/dependabot-update-branches.yml@b6ca2e6978ff985d743ab95bfe0c838e2a253eb7 # v1.10.2
     with:
       dispatch: check.yml pr-policy.yml
     secrets:

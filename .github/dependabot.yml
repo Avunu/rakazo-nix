@@ -2,7 +2,7 @@ version: 2
 
 # Commit prefix `fix(deps)`: what these bumps move is what a host builds Rakazo from, so
 # each one ships as a patch release. Every ecosystem waits seven days after a release
-# before proposing it (python-devops-nix docs/conventions.md, Dependabot); security
+# before proposing it (devops-nix docs/conventions.md, Dependabot); security
 # updates are not held back.
 #
 # The upstream Rakazo input is not Dependabot's to move, in a group or alone. Its

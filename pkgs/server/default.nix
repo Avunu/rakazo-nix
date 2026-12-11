@@ -5,7 +5,7 @@
 # the same order: install, prisma generate, the builds, then a production-only install.
 # The lock is first pruned to the projects those four run (prune-lock.py) and installed
 # offline. Every tarball is a fixed-output fetch whose hash the lock already records
-# (python-devops-nix's pnpm plan, which is pnpm2nix's lockfile.nix). The pnpm store sits
+# (devops-nix's pnpm plan, which is pnpm2nix's lockfile.nix). The pnpm store sits
 # in the build directory beside node_modules, so each package is stored once.
 #
 # Bundles keep the relative path from each file to its dependencies, so node_modules must

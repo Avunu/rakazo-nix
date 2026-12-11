@@ -33,7 +33,7 @@ computers.
   `ci-pins`, `dependabot`, `check-names`, `workflows` and `options-doc`; `nix fmt`, a dev shell and
   prek hooks; the `check`, `pr-policy`, `autofix`, `docs`, `dependabot-auto-merge`,
   `upstream-update` and `release` workflows; release-please from `1.0.0`; Dependabot without the
-  upstream input; `rakazo-nix policy` on python-devops-nix's standards-core.
+  upstream input; `rakazo-nix policy` on devops-nix's standards-core.
 - Bot computers on Incus (`modules/incus.nix`: restricted project, ACL, home mount), tested through the
   API with `incus-computers` and `incus-nspawn`; the `.real` variants use the published image and are
   not checks.
@@ -89,7 +89,7 @@ computers.
 - A network-level ACL on the bridge would keep a client holding the provider certificate from
   creating an instance with its own NIC and no ACL. It contradicts the incus-computers scenario,
   which unsets the ACL on the profile to prove the ACL is what blocks traffic.
-- Dependabot can move `python-devops-nix` in `flake.lock` and in the pinned action SHAs separately.
+- Dependabot can move `devops-nix` in `flake.lock` and in the pinned action SHAs separately.
   The siblings ignore both and move them together with a `bump-base` tool and a pins check.
 - Whether pull requests from forks run the VM checks on a hosted runner (no KVM, 14 GB), and a
   `timeout-minutes` for the `flake` and `lint` jobs.

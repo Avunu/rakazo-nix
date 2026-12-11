@@ -1,8 +1,8 @@
-# `rakazo-nix`: the python package beside this file, on python-devops-nix's
+# `rakazo-nix`: the python package beside this file, on devops-nix's
 # standards-core, with the programs it runs on its PATH. Its tests are the check phase.
 {
   pkgs,
-  base, # python-devops-nix's lib
+  base, # devops-nix's lib
   coreRev ? null,
 }:
 let
