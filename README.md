@@ -621,7 +621,20 @@ The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL`, `RAKAZO_LOOP
 
 ## Development
 
-`nix flake check` runs these checks (see `flake.nix`):
+`flake.nix` names only the inputs. The outputs are in `lib/flake.nix`, which finds things by
+directory, so adding one means adding a file:
+
+| Directory | Each entry becomes |
+| --- | --- |
+| `pkgs/` | `packages.<name>`, also built as `checks.package-<name>` |
+| `tests/` | `checks.<name>` (helpers live in `tests/support/`) |
+| `modules/server/` | a part of `nixosModules.server`, beside `modules/nixos.nix` and `modules/incus.nix` |
+| `modules/desktop/` | a part of `nixosModules.desktop` |
+| `parts/` | a flake-parts module of this flake |
+| `templates/` | `templates.<name>` |
+| `patches/` | a patch on the upstream source the server is built from |
+
+`nix flake check` runs these checks, among others:
 
 - `eval` evaluates NixOS systems with the module enabled and its options set several ways, and
   forces every assertion.
