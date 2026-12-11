@@ -134,7 +134,7 @@ assert lib.all (range: lib.hasInfix range egressDestinations) [
 ];
 assert (lib.head acl.ingress).destination_port == "6100";
 # Computers get no /dev/incus.
-assert profile.config."security.devlxd" == "false";
+assert profile.config."security.guestapi" == "false";
 # Ordering and the nspawn mounts.
 assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-api.after;
 assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-worker.requires;
