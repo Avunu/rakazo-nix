@@ -25,7 +25,7 @@ writeShellApplication {
       cat <<'EOF'
     Usage: rakazo-update [--flake-dir DIR] [--dry-run] [TAG|COMMIT]
 
-    Run in a checkout of the nixos-rakazo repo (default: the current directory).
+    Run in a checkout of the rakazo-nix repo (default: the current directory).
     Moves the pinned upstream Rakazo: picks the newest upstream release whose
     images are published (or checks TAG or COMMIT), then writes flake.nix (the
     rakazo input), flake.lock and image-lock.json (the commit, the digests and the
@@ -99,7 +99,7 @@ writeShellApplication {
     flakelock=$flake_dir/flake.lock
     flakenix=$flake_dir/flake.nix
     [ -f "$lockfile" ] && [ -f "$flakelock" ] && [ -f "$flakenix" ] ||
-      die "no flake.nix, flake.lock and image-lock.json in $flake_dir; run this in a checkout of the nixos-rakazo repo"
+      die "no flake.nix, flake.lock and image-lock.json in $flake_dir; run this in a checkout of the rakazo-nix repo"
     current=$(jq -re .rev "$lockfile") || die "$lockfile has no rev"
     input='url = "github:'$repo'/'
     [ "$(grep -cF "$input" "$flakenix")" = 1 ] ||

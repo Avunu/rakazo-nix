@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: The failures you are most likely to meet with nixos-rakazo, from rakazo-check, the build and sign-in, and how to fix each.
+description: The failures you are most likely to meet with rakazo-nix, from rakazo-check, the build and sign-in, and how to fix each.
 order: 5
 tags: [reference, troubleshooting]
 updated: 2026-12-11
@@ -34,7 +34,7 @@ Signups are closed by default (`signups.enable = false`). Make the owner with `s
 
 ## The build says the image lock and the upstream disagree
 
-The server and the computer image must come from one commit. Remove any `rakazo` input or `follows` for it from your configuration, or run `rakazo-update` in your checkout of nixos-rakazo.
+The server and the computer image must come from one commit. Remove any `rakazo` input or `follows` for it from your configuration, or run `rakazo-update` in your checkout of rakazo-nix.
 
 ## `rakazo-update` refuses because of drift
 

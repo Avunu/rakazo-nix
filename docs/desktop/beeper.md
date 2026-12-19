@@ -28,7 +28,7 @@ Setup (Beeper Desktop must be running on this machine, with Remote Access **off*
 1. Make a key for it: a random string in a root-only file outside the store, from agenix,
    sops-nix or by hand. Then turn the connector on and rebuild:
    ```nix
-   imports = [ inputs.nixos-rakazo.nixosModules.client ];
+   imports = [ inputs.rakazo-nix.nixosModules.client ];
    services.rakazo.client.connectors.beeper = {
      enable = true;
      keyFile = "/run/secrets/beeper-bridge-key"; # root-only, outside the store

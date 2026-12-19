@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from nixos_rakazo_tools.cli import main
+from rakazo_nix_tools.cli import main
 
 CONFIG = Path(
     os.environ.get("RAKAZO_NIX_COMMITTED_TOML")
@@ -93,4 +93,4 @@ def test_the_commit_msg_hook_refuses_a_major_bang(repo, capsys):
 @pytest.mark.parametrize("argv", [["sync"], ["repo", "apply"], []])
 def test_only_policy_is_offered(argv, capsys):
     assert main(argv) == 2
-    assert "usage: nixos-rakazo policy" in capsys.readouterr().err
+    assert "usage: rakazo-nix policy" in capsys.readouterr().err

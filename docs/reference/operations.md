@@ -73,7 +73,7 @@ On a new machine, make the same secrets file available before the first start; w
 
 ## Upgrade
 
-### From PostgreSQL 16 (an older nixos-rakazo, or the module before 18)
+### From PostgreSQL 16 (an older rakazo-nix, or the module before 18)
 
 The module now runs PostgreSQL 18. NixOS keeps one data directory per major version, so a host that rebuilds gets an **empty** `/var/lib/postgresql/18`: the migration runs on it, signups are off, and the instance looks new. Nothing is deleted; the old cluster stays in `/var/lib/postgresql/16`. Move the data **before** the first rebuild:
 
@@ -86,12 +86,12 @@ Any other database on the host that relied on the module's PostgreSQL moves to 1
 
 ### Every release
 
-A host takes a new nixos-rakazo release by updating its flake input (`nix flake update nixos-rakazo`) and rebuilding.
+A host takes a new rakazo-nix release by updating its flake input (`nix flake update rakazo-nix`) and rebuilding.
 
 > [!IMPORTANT]
 > Back up first. Migrations run before the API starts and only go forward: going back a generation restores the old server, not the old database schema.
 
-Moving the upstream pin happens in a checkout of nixos-rakazo. The `upstream-update` workflow does it daily and opens a pull request. By hand:
+Moving the upstream pin happens in a checkout of rakazo-nix. The `upstream-update` workflow does it daily and opens a pull request. By hand:
 
 ```sh
 rakazo-update              # the newest release with published images
@@ -109,7 +109,7 @@ If upstream's Compose file changed, the update is refused with the differences b
 
 ## Disk use
 
-The module prunes Docker weekly (`--all`, never volumes); rollback does not depend on Docker's cache. Old generations keep their store paths alive, and nixos-rakazo does not decide how your machine collects garbage:
+The module prunes Docker weekly (`--all`, never volumes); rollback does not depend on Docker's cache. Old generations keep their store paths alive, and rakazo-nix does not decide how your machine collects garbage:
 
 ```nix
 nix.gc = {

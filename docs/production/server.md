@@ -20,7 +20,7 @@ and how to make the first account.
 | `rakazo-migrate` | `rakazo-migrate` | The only user that may log in as the database owner. |
 
 PostgreSQL is 18. NixOS keeps one data directory per major version, so a host that moves
-from an older version starts with an empty cluster: dump and restore first ([steps](../reference/operations.md#from-postgresql-16-an-older-nixos-rakazo-or-the-module-before-18)). Set
+from an older version starts with an empty cluster: dump and restore first ([steps](../reference/operations.md#from-postgresql-16-an-older-rakazo-nix-or-the-module-before-18)). Set
 `services.postgresql.package` yourself to keep another version.
 
 The owner role `rakazo` has no password. It logs in over the local socket, and only as the
@@ -123,7 +123,7 @@ timer runs it every minute beside the worker (it reads the heartbeat in the work
 
 ## Hardening
 
-Every unit the module defines uses devops-nix's `lib.nixos.hardening`: read-only
+Every unit the module defines uses nix-devops's `lib.nixos.hardening`: read-only
 file system but for its own paths, no capabilities, a syscall filter, private `/tmp` and
 devices, and the rest of its baseline. Node units use the `jit` profile and may open netlink
 sockets (`os.networkInterfaces`). Each value is a `mkDefault`, so

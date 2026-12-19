@@ -57,12 +57,12 @@
 
           '';
         in
-        pkgs.runCommand "nixos-rakazo-options-${name}.md" { } ''
+        pkgs.runCommand "rakazo-nix-options-${name}.md" { } ''
           cat ${frontMatter} ${doc.optionsCommonMark} >$out
         '';
       pages = lib.mapAttrs page sections;
       write = pkgs.writeShellApplication {
-        name = "nixos-rakazo-options-doc";
+        name = "rakazo-nix-options-doc";
         runtimeInputs = [
           pkgs.coreutils
           pkgs.git
@@ -75,7 +75,7 @@
       };
     in
     {
-      checks.options-doc = pkgs.linkFarm "nixos-rakazo-options-doc" [
+      checks.options-doc = pkgs.linkFarm "rakazo-nix-options-doc" [
         {
           name = "options-server.md";
           path = pages.server;

@@ -12,7 +12,7 @@ module on the same host, and starts no server.
 
 ```nix
 {
-  imports = [ inputs.nixos-rakazo.nixosModules.client ];
+  imports = [ inputs.rakazo-nix.nixosModules.client ];
 
   services.rakazo.client = {
     desktop.enable = true;

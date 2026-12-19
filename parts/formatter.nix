@@ -5,7 +5,7 @@ _: {
     { pkgs, ... }:
     {
       formatter = pkgs.writeShellApplication {
-        name = "nixos-rakazo-fmt";
+        name = "rakazo-nix-fmt";
         runtimeInputs = [
           pkgs.git
           pkgs.nixfmt-rs

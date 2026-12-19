@@ -2,7 +2,7 @@
 [environment]
 # The oldest interpreter this code runs under (see ruff.toml).
 python-version = "3.11"
-extra-paths = ["pkgs/beeper-bridge", "py/nixos_rakazo_tools"]
+extra-paths = ["pkgs/beeper-bridge", "py/rakazo_nix_tools"]
 
 [analysis]
 # Beeper's SDK is built by pkgs/beeper-bridge and is not in nixpkgs.

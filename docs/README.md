@@ -1,5 +1,5 @@
 ---
-title: nixos-rakazo documentation
+title: rakazo-nix documentation
 description: Run Rakazo on NixOS, connect the apps on your own machine to it, and develop Rakazo itself, with one Nix flake.
 nav_title: Overview
 order: 0
@@ -7,7 +7,7 @@ tags: [rakazo, nix, nixos, overview]
 updated: 2026-12-11
 ---
 
-nixos-rakazo packages [Rakazo](https://github.com/elie222/rakazo), an AI-agent app, as a Nix flake. It is an independent packaging project, not affiliated with or endorsed by the Rakazo project.
+rakazo-nix packages [Rakazo](https://github.com/elie222/rakazo), an AI-agent app, as a Nix flake. It is an independent packaging project, not affiliated with or endorsed by the Rakazo project.
 
 ## Three jobs
 
@@ -28,4 +28,4 @@ An API, a background worker, a web UI and PostgreSQL run as native systemd units
 - [Architecture](reference/architecture.md): the units, the secrets and the pin.
 - [Operations](reference/operations.md): checks, backups, restore, upgrades and rollback.
 - [Troubleshooting](reference/troubleshooting.md): errors and their fixes.
-- [Repository layout](reference/layout.md) and [Releases](reference/releases.md): for work on nixos-rakazo itself.
+- [Repository layout](reference/layout.md) and [Releases](reference/releases.md): for work on rakazo-nix itself.

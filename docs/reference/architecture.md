@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: The systemd units nixos-rakazo runs, how secrets reach them, how bot computers are kept off the host's network, and what pins the upstream source.
+description: The systemd units rakazo-nix runs, how secrets reach them, how bot computers are kept off the host's network, and what pins the upstream source.
 order: 3
 tags: [reference, architecture, security]
 updated: 2026-12-11

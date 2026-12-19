@@ -2,7 +2,7 @@
   config,
   lib,
   pkgs,
-  nixosRakazo,
+  rakazoNix,
   ...
 }:
 let
@@ -28,7 +28,7 @@ let
   # (pkgs/server/default.nix). The flake sets it.
   app = cfg.package;
 
-  nixosLib = nixosRakazo.inputs.devops-nix.lib.nixos;
+  nixosLib = rakazoNix.inputs.nix-devops.lib.nixos;
   postgresql = config.services.postgresql.package;
   pgPort = toString config.services.postgresql.settings.port;
 
@@ -124,7 +124,7 @@ let
     # The web server refuses requests for hosts it was not told about.
     // lib.optionalAttrs (!publicIsLoopback) { RAKAZO_HOST = publicHost; }
     // lib.intersectAttrs manifest.web.environment renderedSettings;
-  # systemd sandboxing, shared with the sibling products (devops-nix
+  # systemd sandboxing, shared with the sibling products (nix-devops
   # docs/conventions.md, Unit hardening). Every value is a mkDefault.
   harden = nixosLib.hardening;
   # Node needs the JIT, and netlink for os.networkInterfaces().
@@ -136,7 +136,7 @@ let
       addressFamilies = nixosLib.hardening.defaultAddressFamilies ++ [ "AF_NETLINK" ];
     };
 
-  # The migration, run by devops-nix's snapshot flow. The owner role logs in over
+  # The migration, run by nix-devops's snapshot flow. The owner role logs in over
   # the socket as itself (peer authentication, see identMap), so it has no password.
   migrationUrl = "postgres://rakazo@localhost:${pgPort}/rakazo?host=/run/postgresql";
   snapshotDir = "${cfg.stateDir}/premigrate";
@@ -713,7 +713,7 @@ in
       '';
     };
 
-    # devops-nix's migrate.{enable,snapshot,rollbackOnFailure,snapshotRetention},
+    # nix-devops's migrate.{enable,snapshot,rollbackOnFailure,snapshotRetention},
     # as the sibling products name them. A submodule, because the library is a module
     # argument, which an option's name must not depend on.
     migrate = mkOption {

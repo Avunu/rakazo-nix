@@ -1,7 +1,7 @@
 name: Docs
 
 # Checks the documentation on every pull request that touches it, exactly as the one site
-# (https://docs.avunu.net/nixos-rakazo/) will build it, with the shared workflow of
+# (https://docs.avunu.net/rakazo-nix/) will build it, with the shared workflow of
 # Avunu/site-docs, pinned to a commit. The token is read-only and nothing can publish.
 # The project has to be in that repository's projects.json first.
 on:

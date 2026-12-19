@@ -1,5 +1,5 @@
 # flake-parts' mkFlake with this flake's inputs merged under the consumer's, so a
-# consuming flake declares only nixos-rakazo. As frappe-nix and odoo-nix do it.
+# consuming flake declares only rakazo-nix. As frappe-nix and odoo-nix do it.
 self:
 {
   inputs ? { },

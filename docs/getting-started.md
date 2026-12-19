@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Add nixos-rakazo to a NixOS host, write its secrets, start Rakazo and make the first account.
+description: Add rakazo-nix to a NixOS host, write its secrets, start Rakazo and make the first account.
 order: 2
 tags: [quick-start, nixos, secrets, agenix]
 updated: 2026-12-11
@@ -10,12 +10,12 @@ This page takes a NixOS host to a running Rakazo, reachable on that host only. I
 
 ## 1. Add the flake
 
-**nixos-rakazo owns the upstream pin** (its `rakazo` input and `image-lock.json`), so your configuration must not have a `rakazo` input or a `nixos-rakazo.inputs.rakazo.follows` line. The `release` branch carries every release.
+**rakazo-nix owns the upstream pin** (its `rakazo` input and `image-lock.json`), so your configuration must not have a `rakazo` input or a `rakazo-nix.inputs.rakazo.follows` line. The `release` branch carries every release.
 
 ```nix
 inputs = {
-  nixos-rakazo.url = "github:Avunu/nixos-rakazo/release";
-  nixos-rakazo.inputs.nixpkgs.follows = "nixpkgs";
+  rakazo-nix.url = "github:Avunu/rakazo-nix/release";
+  rakazo-nix.inputs.nixpkgs.follows = "nixpkgs";
   agenix.url = "github:ryantm/agenix";
   agenix.inputs.nixpkgs.follows = "nixpkgs";
 };
@@ -53,7 +53,7 @@ Then fill in the file and encrypt it. `rakazo-secrets generate` writes every mis
 
 ```sh
 cd /etc/nixos/secrets
-nix run github:Avunu/nixos-rakazo/release#rakazo-secrets -- generate ~/rakazo.env
+nix run github:Avunu/rakazo-nix/release#rakazo-secrets -- generate ~/rakazo.env
 EDITOR="cp $HOME/rakazo.env" nix run github:ryantm/agenix -- -e rakazo.env.age
 shred -u ~/rakazo.env
 ```
@@ -65,7 +65,7 @@ Later, `nix run github:ryantm/agenix -- -e rakazo.env.age` opens the decrypted f
 ```nix
 imports = [
   inputs.agenix.nixosModules.default
-  inputs.nixos-rakazo.nixosModules.server
+  inputs.rakazo-nix.nixosModules.server
 ];
 
 age.secrets.rakazo-env.file = ./secrets/rakazo.env.age;

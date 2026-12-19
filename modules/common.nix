@@ -2,7 +2,7 @@
 # take one or both.
 { lib, ... }:
 {
-  key = "nixos-rakazo#common";
+  key = "rakazo-nix#common";
 
   options.services.rakazo.internal.hostCheck.args = lib.mkOption {
     type = lib.types.submodule {

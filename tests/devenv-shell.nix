@@ -3,17 +3,17 @@
 {
   lib,
   nixpkgs,
-  nixosRakazo,
+  rakazoNix,
   system,
   upstream,
 }:
 let
-  inherit (nixosRakazo) self;
+  inherit (rakazoNix) self;
   # The sandbox's build directory. A pure evaluation has no $PWD to find the workspace by.
   root = "/build/workspace";
 
   # The flake under test, with the two things only a check needs.
-  nixos-rakazo = self // {
+  rakazo-nix = self // {
     lib = self.lib // {
       mkFlake =
         args: module:
@@ -30,7 +30,7 @@ let
     };
   };
   inputs = {
-    inherit nixpkgs nixos-rakazo;
+    inherit nixpkgs rakazo-nix;
     self = {
       outPath = ../templates/workspace;
       inherit inputs;

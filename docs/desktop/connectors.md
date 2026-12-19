@@ -24,7 +24,7 @@ logs, so rename the machine first if its name says too much.
 ```nix
 { config, ... }:
 {
-  imports = [ inputs.nixos-rakazo.nixosModules.client ];
+  imports = [ inputs.rakazo-nix.nixosModules.client ];
 
   age.secrets.beeper-bridge-key.file = ./secrets/beeper-bridge-key.age;
   services.rakazo.client.connectors.beeper = {

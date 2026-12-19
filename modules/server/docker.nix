@@ -4,7 +4,7 @@
   config,
   lib,
   pkgs,
-  nixosRakazo,
+  rakazoNix,
   ...
 }:
 let
@@ -30,7 +30,7 @@ let
   docker = config.virtualisation.docker.package;
   podman = config.virtualisation.podman;
 
-  inherit (nixosRakazo.inputs.devops-nix.lib.nixos) hardening;
+  inherit (rakazoNix.inputs.nix-devops.lib.nixos) hardening;
 
   composeOnly = [ "RAKAZO_LOOPBACK_HOST" ];
   literals = lib.filterAttrs (

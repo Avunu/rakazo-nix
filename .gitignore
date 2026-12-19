@@ -2,7 +2,7 @@
 /result
 /result-*
 
-# direnv (.envrc: the dev shell for working on nixos-rakazo itself)
+# direnv (.envrc: the dev shell for working on rakazo-nix itself)
 /.direnv/
 
 __pycache__/

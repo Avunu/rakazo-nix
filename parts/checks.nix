@@ -1,15 +1,15 @@
-# What this repository asserts about its own files, from devops-nix's lib.checks
+# What this repository asserts about its own files, from nix-devops's lib.checks
 # (its docs/conventions.md), and the workflows' own linters.
 #
 # Not here: `lib.checks.conventions`' env-vars and the option and flag checks. They hold a
-# framework to its devguard and restore interface, which nixos-rakazo does not have, so the
+# framework to its devguard and restore interface, which rakazo-nix does not have, so the
 # conventions that do apply are registered one by one.
 { inputs, self, ... }:
 {
   perSystem =
     { pkgs, system, ... }:
     let
-      base = inputs.devops-nix.lib.checks;
+      base = inputs.nix-devops.lib.checks;
       repository = {
         inherit pkgs;
         src = self;

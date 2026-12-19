@@ -1,4 +1,4 @@
-# `nix develop` (and .envrc): the tools for working on nixos-rakazo itself. The shell for
+# `nix develop` (and .envrc): the tools for working on rakazo-nix itself. The shell for
 # working on upstream Rakazo is flakeModules.default, which is something else.
 { inputs, self, ... }:
 {
@@ -16,9 +16,9 @@
           ps.uvicorn
         ]
         ++ [
-          (inputs.devops-nix.lib.standards.package {
+          (inputs.nix-devops.lib.standards.package {
             inherit pkgs;
-            rev = inputs.devops-nix.rev or null;
+            rev = inputs.nix-devops.rev or null;
           })
         ]
       );
@@ -38,7 +38,7 @@
           pkgs.ty
           pkgs.zizmor
           pkgs.committed
-          self.packages.${system}.nixos-rakazo-tools
+          self.packages.${system}.rakazo-nix-tools
         ];
       };
     };

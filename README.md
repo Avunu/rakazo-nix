@@ -1,8 +1,8 @@
-# nixos-rakazo
+# rakazo-nix
 
 Nix packaging for [Rakazo](https://github.com/elie222/rakazo), an AI-agent app whose bots each work on a Linux desktop of their own: a NixOS server module, a client module, and a development shell for Rakazo itself.
 
-**Documentation:** [docs.avunu.net/nixos-rakazo/](https://docs.avunu.net/nixos-rakazo/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
+**Documentation:** [docs.avunu.net/rakazo-nix/](https://docs.avunu.net/rakazo-nix/). The same pages are in [`docs/`](docs/README.md), so they also read on GitHub.
 
 ## What it provides
 
@@ -16,10 +16,10 @@ The server is built from Rakazo's pnpm lock at one pinned commit, and a check fa
 
 ```nix
 # flake inputs
-nixos-rakazo.url = "github:Avunu/nixos-rakazo/release";
+rakazo-nix.url = "github:Avunu/rakazo-nix/release";
 
 # a host's configuration
-imports = [ inputs.nixos-rakazo.nixosModules.server ];
+imports = [ inputs.rakazo-nix.nixosModules.server ];
 services.rakazo.server = {
   enable = true;
   secretsFile = config.age.secrets.rakazo-env.path; # a root-only file outside the store

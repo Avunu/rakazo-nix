@@ -1,6 +1,6 @@
 name: release
 
-# nixos-rakazo's releases (docs/reference/releases.md), on GITHUB_TOKEN alone:
+# rakazo-nix's releases (docs/reference/releases.md), on GITHUB_TOKEN alone:
 #
 #   release-please  opens or updates the release pull request on main, and on its merge
 #                   tags vX.Y.Z (version.txt, CHANGELOG.md, release-please-config.json).

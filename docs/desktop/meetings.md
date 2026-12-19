@@ -14,7 +14,7 @@ that transcribes anything you drop in `~/Meetings/inbox` with whisperx. Everythi
 machine. The first run downloads the speech models (about 1 GB for `small`) from Hugging Face.
 
 ```nix
-imports = [ inputs.nixos-rakazo.nixosModules.client ];
+imports = [ inputs.rakazo-nix.nixosModules.client ];
 services.rakazo.client.meetings = {
   enable = true;
   user = "your-user";

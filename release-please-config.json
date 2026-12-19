@@ -11,11 +11,11 @@
       "extra-files": [
         {
           "type": "generic",
-          "path": "py/nixos_rakazo_tools/nixos_rakazo_tools/__init__.py"
+          "path": "py/rakazo_nix_tools/rakazo_nix_tools/__init__.py"
         },
         {
           "type": "toml",
-          "path": "py/nixos_rakazo_tools/pyproject.toml",
+          "path": "py/rakazo_nix_tools/pyproject.toml",
           "jsonpath": "$.project.version"
         }
       ]

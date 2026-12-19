@@ -1,6 +1,6 @@
 ---
 title: Flake outputs
-description: The modules, library functions, packages, checks and commands that the nixos-rakazo flake exports.
+description: The modules, library functions, packages, checks and commands that the rakazo-nix flake exports.
 order: 2
 tags: [reference, flake]
 updated: 2026-12-11
@@ -15,18 +15,18 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `nixosModules.server` (also `default`) | The server: `services.rakazo.server`. |
 | `nixosModules.client` | Connectors and meeting transcripts on a user's machine. It does not need the server. |
 | `flakeModules.default` | The development environment for an upstream checkout, a devenv module. See [Development](../development/README.md). |
-| `lib.mkFlake` | flake-parts' `mkFlake` with nixos-rakazo's inputs merged under yours, for a flake that uses `flakeModules.default`. |
-| `templates` | `nix flake init -t github:Avunu/nixos-rakazo#<name>`, one per directory in `templates/`. |
+| `lib.mkFlake` | flake-parts' `mkFlake` with rakazo-nix's inputs merged under yours, for a flake that uses `flakeModules.default`. |
+| `templates` | `nix flake init -t github:Avunu/rakazo-nix#<name>`, one per directory in `templates/`. |
 
 ## Commands
 
 | Run | What it does |
 | --- | --- |
 | `nix run .` (`rakazo-check`) | Checks a running install. See [Operations](operations.md#check-a-running-install). |
-| `nix run .#rakazo-update` | Moves the upstream pin, in a checkout of nixos-rakazo. |
+| `nix run .#rakazo-update` | Moves the upstream pin, in a checkout of rakazo-nix. |
 | `nix run .#rakazo-secrets -- generate FILE` | Writes the missing secrets into an env file. `validate FILE` checks one. |
 | `nix run .#options-doc` | Rewrites the [server options](options-server.md) and [client options](options-client.md) references, in a checkout. |
-| `nix run .#nixos-rakazo-tools -- policy ...` | The repository's commit and pull request rules. |
+| `nix run .#rakazo-nix-tools -- policy ...` | The repository's commit and pull request rules. |
 
 `nix build .#server` builds Rakazo's server alone. Every other file in `pkgs/` is a package of the same name. `committed` (the commit-message linter) and `compose-drift` (the drift check, run by its two checks) are packages too. The `overlays` output is empty.
 
@@ -54,4 +54,4 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 
 The VM tests use a stand-in bot computer image and never download the real one. Building a host that enables the module does download it.
 
-`nix develop` gives a shell with the formatter, linters and `nixos-rakazo`; `nix fmt` formats the Nix files.
+`nix develop` gives a shell with the formatter, linters and `rakazo-nix`; `nix fmt` formats the Nix files.
