@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.1](https://github.com/Avunu/rakazo-nix/compare/v1.0.0...v1.0.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** bump https://github.com/astral-sh/ruff-pre-commit ([#17](https://github.com/Avunu/rakazo-nix/issues/17)) ([daf17f0](https://github.com/Avunu/rakazo-nix/commit/daf17f09e868e8c57cba4803b68ed21f1661ecd2))
+* **deps:** bump nixpkgs from `c555305` to `f13cc22` in the nix group ([#18](https://github.com/Avunu/rakazo-nix/issues/18)) ([2a33c93](https://github.com/Avunu/rakazo-nix/commit/2a33c93c4301061f6d722a72abfe08e54e712cfa))
+
 ## 1.0.0 (2026-12-17)
 
 
