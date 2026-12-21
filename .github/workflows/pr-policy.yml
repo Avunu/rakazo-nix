@@ -1,8 +1,8 @@
 name: pr-policy
 
 # `rakazo-nix policy --pr --major-free` (py/rakazo_nix_tools): the base is main, and the
-# title and every commit pass `committed` (committed.toml) and refuse `!` and BREAKING
-# CHANGE, because a major release is a deliberate `Release-As: <N>.0.0` footer.
+# title and every commit pass `committed` (committed.toml). `!` or a BREAKING CHANGE
+# footer makes a major, on the one rolling `release` channel.
 # Dependabot's pull requests skip committed's subject length only.
 #
 # Its own file, not a check.yml job, so a retitle (`edited`) re-runs this alone.

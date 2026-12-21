@@ -1,8 +1,7 @@
 # rakazo-nix's commit rules, checked by `committed` in the pr-policy workflow
 # (.github/workflows/pr-policy.yml: `rakazo-nix policy --pr --major-free`).
-# Conventional commits: `fix:` makes a patch release, `feat:` a minor one. The
-# pr-policy check refuses `!` and BREAKING CHANGE: a major release is a
-# deliberate `Release-As: <N>.0.0` footer.
+# Conventional commits: `fix:` makes a patch release, `feat:` a minor one, and `!` or
+# a BREAKING CHANGE footer a major, on the one rolling `release` channel.
 #
 # A scope is optional. This list is nix-devops's shared one, which
 # checks.shared-config wants in full, plus the parts of this repository.
