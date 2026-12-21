@@ -4,8 +4,8 @@ name: release
 #
 #   release-please  opens or updates the release pull request on main, and on its merge
 #                   tags vX.Y.Z (version.txt, CHANGELOG.md, release-please-config.json).
-#                   `fix:` is a patch, `feat:` a minor; a major is only a
-#                   `Release-As: <N>.0.0` footer (pr-policy refuses `!`).
+#                   `fix:` is a patch, `feat:` a minor, and `!` or a BREAKING CHANGE
+#                   footer a major, on the one rolling `release` channel.
 #   dispatch-ci     a GITHUB_TOKEN push raises no event, so this dispatches check.yml and
 #                   pr-policy.yml on the release pull request's branch, each only while
 #                   its check is absent on the head.

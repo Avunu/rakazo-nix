@@ -65,8 +65,6 @@ def test_a_conventional_pull_request_passes(repo, monkeypatch, capsys):
     [
         ("add an option", "committed"),
         ("feat(nowhere): add an option", "committed"),
-        ("feat!: drop an option", "major"),
-        ("feat: drop an option\n\nBREAKING CHANGE: it is gone", "BREAKING CHANGE"),
     ],
 )
 def test_a_bad_commit_is_refused(repo, monkeypatch, capsys, message, why):
@@ -81,13 +79,6 @@ def test_a_bad_title_is_refused(repo, monkeypatch, capsys):
     head = commit("fix: a fine commit")
     assert pr(monkeypatch, title="Some changes", head=head) == 1
     assert "title:" in capsys.readouterr().err
-
-
-def test_the_commit_msg_hook_refuses_a_major_bang(repo, capsys):
-    message = repo / "message"
-    message.write_text("refactor!: rename an option\n")
-    assert main(["policy", "--commit-msg-file", str(message), "--major-free"]) == 1
-    assert "Release-As" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv", [["sync"], ["repo", "apply"], []])
