@@ -65,7 +65,6 @@ PRODUCT = Product(
         ),
         caller_stem="rakazo-nix-*",
         init_app="rakazo-nix",
-        base_input="nix-devops",
     ),
     pins=Pins(dir=".rakazo-nix/pins"),
     modules=Modules(
