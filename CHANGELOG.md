@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.1](https://github.com/Avunu/rakazo-nix/compare/v1.0.0...v1.0.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#24](https://github.com/Avunu/rakazo-nix/issues/24)) ([5ecf472](https://github.com/Avunu/rakazo-nix/commit/5ecf4726f472f3594c3b1fd78169f4fa5c5c75c6))
+* **deps:** bump https://github.com/astral-sh/ruff-pre-commit ([#17](https://github.com/Avunu/rakazo-nix/issues/17)) ([daf17f0](https://github.com/Avunu/rakazo-nix/commit/daf17f09e868e8c57cba4803b68ed21f1661ecd2))
+* **deps:** bump nixpkgs from `c555305` to `f13cc22` in the nix group ([#18](https://github.com/Avunu/rakazo-nix/issues/18)) ([2a33c93](https://github.com/Avunu/rakazo-nix/commit/2a33c93c4301061f6d722a72abfe08e54e712cfa))
+* **deps:** bump the github-actions group with 5 updates ([#22](https://github.com/Avunu/rakazo-nix/issues/22)) ([c45e66c](https://github.com/Avunu/rakazo-nix/commit/c45e66c4c442e036f04787a788fd855e75f33aa8))
+* **deps:** bump the nix group with 2 updates ([#21](https://github.com/Avunu/rakazo-nix/issues/21)) ([9b75eec](https://github.com/Avunu/rakazo-nix/commit/9b75eecc0ad04332ec81a40d8b0d7a2daa87617b))
+
 ## 1.0.0 (2026-12-17)
 
 
