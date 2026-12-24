@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/Avunu/rakazo-nix/compare/v1.3.0...v2.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* Computers on Incus are NixOS instead of Debian; homes are kept. computers.incus.image is null by default, and still takes an image from a registry. computers.nix.enable does nothing and warns: every computer has Nix. The package computer-image and the command computer-image-publish are gone.
+
+### Features
+
+* NixOS bot computers on Incus ([#35](https://github.com/Avunu/rakazo-nix/issues/35)) ([0ec5824](https://github.com/Avunu/rakazo-nix/commit/0ec58247c784d90af130c245f2040d5a3a712de2))
+
 ## [1.3.0](https://github.com/Avunu/rakazo-nix/compare/v1.2.0...v1.3.0) (2026-12-24)
 
 
