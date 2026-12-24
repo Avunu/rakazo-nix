@@ -30,6 +30,19 @@
     };
   };
 
+  # Nix takes a nixConfig only from the flake it is run on, never from an input's, so this names
+  # nix-devops's cache too, which this repository builds on. Both are public.
+  nixConfig = {
+    extra-substituters = [
+      "https://cache.avunu.io/rakazo-nix"
+      "https://cache.avunu.io/nix-devops"
+    ];
+    extra-trusted-public-keys = [
+      "rakazo-nix-1:h7jUJ9CKPLIIM2Nxu/1dWVzXRx7s9fahAbPB1OnJd6c="
+      "nix-devops-1:yB/UIHsKLQXLTkDUo+pIbsDj1R9gpKsjqVpR7ZHu1gE="
+    ];
+  };
+
   # Outputs are in lib/flake.nix, which finds packages, checks and parts by directory.
   outputs =
     inputs: inputs.flake-parts.lib.mkFlake { inherit inputs; } { imports = [ ./lib/flake.nix ]; };
