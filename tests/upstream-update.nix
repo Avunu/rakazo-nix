@@ -1,6 +1,8 @@
 # Runs upstream-update.yml's script on real git repositories, with a fake `nix run
 # .#rakazo-update` and a fake gh: no change opens nothing, a move opens one pull request
-# with the checks dispatched, and a branch already pushed is left alone.
+# with the checks dispatched, and a branch already pushed is left alone. Once the lock names a
+# bot computer image with Nix, the same commit has the new release's. computer-image.yml's
+# script, which publishes that image between releases, is run the same way.
 {
   runCommand,
   writeShellScriptBin,
@@ -8,11 +10,21 @@
   jq,
 }:
 let
-  # Stands in for `nix run .#rakazo-update`: moves image-lock.json to $FAKE_LOCK.
+  # Stands in for `nix run .#rakazo-update`, which moves image-lock.json to $FAKE_LOCK, and for
+  # `nix run .#computer-image-publish`, which names the image $FAKE_IMAGE in it.
   fakeNix = writeShellScriptBin "nix" ''
-    [ "$*" = "run .#rakazo-update" ] || { echo "fake nix: unexpected $*" >&2; exit 1; }
-    [ -z "''${FAKE_REFUSE:-}" ] || { echo "rakazo-update: refusing to move" >&2; exit 1; }
-    [ -z "''${FAKE_LOCK:-}" ] || echo "$FAKE_LOCK" >image-lock.json
+    case "$*" in
+      "run .#rakazo-update")
+        [ -z "''${FAKE_REFUSE:-}" ] || { echo "rakazo-update: refusing to move" >&2; exit 1; }
+        [ -z "''${FAKE_LOCK:-}" ] || echo "$FAKE_LOCK" >image-lock.json
+        ;;
+      "run .#computer-image-publish")
+        [ -n "''${FAKE_IMAGE:-}" ] || { echo "computer-image-publish: not public" >&2; exit 1; }
+        lock=$(jq -c --arg tag "$FAKE_IMAGE" '.images["computer-nix"].tag = $tag' image-lock.json)
+        echo "$lock" >image-lock.json
+        ;;
+      *) echo "fake nix: unexpected $*" >&2; exit 1 ;;
+    esac
   '';
   fakeGh = writeShellScriptBin "gh" ''
     printf '%s\n' "$*" >>"$GH_LOG"
@@ -78,6 +90,26 @@ runCommand "upstream-update-test"
       *"update/rakazo-333333333333 "*) ;;
       *) failed "commit: branches are $(branches)" ;;
     esac
+
+    # The image with Nix: in the same commit as the release, and no pull request without it.
+    with='{"rev":"4444444444444444444444444444444444444444","version":"4.0.0","images":{"computer-nix":{"tag":"old"}}}'
+    if run FAKE_LOCK="$with"; then failed "an image that was not published must fail the run"; fi
+    case "$(branches)" in *v4.0.0*) failed "image: pushed without it" ;; esac
+    run FAKE_LOCK="$with" FAKE_IMAGE=4.0.0-new
+    [ "$(git -C origin.git show update/rakazo-v4.0.0:image-lock.json | jq -r '.images["computer-nix"].tag')" = 4.0.0-new ] ||
+      failed "image: the release's commit does not name it"
+
+    # computer-image.yml's script: a changed image opens one pull request, an unchanged one none.
+    script=${../.github/scripts/computer-image.sh}
+    run FAKE_IMAGE=1.0.0-abc
+    [ "$(git -C origin.git show update/computer-image-1.0.0-abc:image-lock.json | jq -r '.images["computer-nix"].tag')" = 1.0.0-abc ] ||
+      failed "publish: the branch does not name the image"
+    grep -q '^pr create --base main --head update/computer-image-1.0.0-abc ' "$GH_LOG" || failed "publish: no pull request"
+    grep -qx 'workflow run check.yml --ref update/computer-image-1.0.0-abc' "$GH_LOG" || failed "publish: check not dispatched"
+    git -C origin.git update-ref refs/heads/main update/computer-image-1.0.0-abc
+    before=$(branches)
+    run FAKE_IMAGE=1.0.0-abc
+    [ "$(branches)" = "$before" ] && [ ! -s "$GH_LOG" ] || failed "publish: an unchanged image opened a pull request"
 
     touch $out
   ''
