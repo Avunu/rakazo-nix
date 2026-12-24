@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/Avunu/rakazo-nix/compare/v1.2.0...v1.3.0) (2026-12-24)
+
+
+### Features
+
+* **incus:** computers on ZFS, in a container with a user namespace ([#30](https://github.com/Avunu/rakazo-nix/issues/30)) ([f69f186](https://github.com/Avunu/rakazo-nix/commit/f69f1863975c64f849e58dbaaba8e81f78b92576))
+
 ## [1.2.0](https://github.com/Avunu/rakazo-nix/compare/v1.1.0...v1.2.0) (2026-12-24)
 
 
