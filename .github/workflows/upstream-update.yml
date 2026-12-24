@@ -4,6 +4,9 @@ name: upstream-update
 # `rakazo-update`, and opens a pull request for a person to merge (upstream's database
 # migrations are one-way, so nothing merges it by itself). A release whose Compose file
 # no longer matches lib/manifest.nix is refused, and this run fails with the difference.
+#
+# The same run builds the bot computer image with Nix on the new release's image and pushes it,
+# so that the pull request can name its digest (docs/reference/releases.md).
 
 on:
   schedule:
@@ -25,6 +28,7 @@ jobs:
       contents: write # the branch
       pull-requests: write # the pull request
       actions: write # gh workflow run: a GITHUB_TOKEN push raises no event
+      packages: write # the bot computer image with Nix
     steps:
       - uses: Avunu/nix-devops/.github/actions/clear-runner@208acf4fa41b777d737ecbf7960767fb1f272feb # v1.23.0
 
@@ -35,4 +39,6 @@ jobs:
       - name: Update the pin and open a pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
         run: .github/scripts/upstream-update.sh

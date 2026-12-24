@@ -43,6 +43,31 @@ let
   };
   docker = eval { services.rakazo.server.computers.provider = lib.mkForce "docker"; };
   unlimited = eval { services.rakazo.server.computer.memory = null; };
+  withNix = eval { services.rakazo.server.computers.nix.enable = true; };
+  ownNixImage = eval {
+    services.rakazo.server.computers = {
+      nix.enable = true;
+      incus.image = "ghcr.io/example/computer:nix";
+    };
+  };
+  nixOnDocker = eval {
+    services.rakazo.server.computers = {
+      nix.enable = true;
+      provider = lib.mkForce "docker";
+    };
+  };
+  # The published image with Nix, as the lock names it: only while it is built on the pinned one.
+  nixImage = import ../lib/nix-computer-image.nix;
+  lockWith = base: {
+    images = {
+      computer.digest = "sha256:new";
+      computer-nix = {
+        name = "ghcr.io/example/computer";
+        digest = "sha256:nix";
+        inherit base;
+      };
+    };
+  };
   badImage = eval { services.rakazo.server.computers.incus.image = "computer:latest"; };
 
   failed = config: lib.filter (a: !a.assertion) config.assertions;
@@ -152,6 +177,18 @@ assert !docker.virtualisation.incus.enable;
 # Refusals.
 assert lib.any (a: lib.hasInfix "computer.memory" a.message) (failed unlimited);
 assert lib.any (a: lib.hasInfix "must name a registry" a.message) (failed badImage);
+# computers.nix.enable: the published image with Nix, or a refusal while there is none.
+assert nixImage (lockWith "sha256:new") == "ghcr.io/example/computer@sha256:nix";
+assert nixImage (lockWith "sha256:old") == null;
+assert nixImage { images.computer.digest = "sha256:new"; } == null;
+assert
+  if nixImage imageLock == null then
+    lib.any (a: lib.hasInfix "names no published image" a.message) (failed withNix)
+  else
+    failed withNix == [ ] && (env withNix "api").INCUS_SANDBOX_COMPUTER_IMAGE == nixImage imageLock;
+assert failed ownNixImage == [ ];
+assert (env ownNixImage "api").INCUS_SANDBOX_COMPUTER_IMAGE == "ghcr.io/example/computer:nix";
+assert lib.any (a: lib.hasInfix "needs computers.provider" a.message) (failed nixOnDocker);
 runCommand "rakazo-incus-eval" { } ''
   echo ${drv default} ${drv nspawn} ${drv sized}
   touch $out

@@ -1,0 +1,48 @@
+name: computer-image
+
+# Publishes the bot computer image with Nix (pkgs/computer-image.nix) to the public package
+# ghcr.io/avunu/rakazo-nix/computer, and opens a pull request that names its digest in
+# image-lock.json. The digest exists before the lock names it, and nothing uses an image until
+# that pull request merges.
+#
+# Runs when the image's definition changes on main, and by hand to pick up a newer Nix from
+# flake.lock. A new Rakazo release does not wait for it: upstream-update.yml publishes the image
+# in its own pull request. When the lock already names this commit's image, it does nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pkgs/computer-image.nix
+      - image-lock.json
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: computer-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Avunu/rakazo-nix' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON('["self-hosted","nixos"]') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write # the branch
+      pull-requests: write # the pull request
+      actions: write # gh workflow run: a GITHUB_TOKEN push raises no event
+      packages: write # the image
+    steps:
+      - uses: Avunu/nix-devops/.github/actions/clear-runner@208acf4fa41b777d737ecbf7960767fb1f272feb # v1.23.0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # zizmor: ignore[artipacked] the script pushes
+
+      - name: Publish the image and open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: .github/scripts/computer-image.sh

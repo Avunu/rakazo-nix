@@ -3,7 +3,7 @@ title: Flake outputs
 description: The modules, library functions, packages, checks and commands that the rakazo-nix flake exports.
 order: 2
 tags: [reference, flake]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 Packages, checks and the dev shell are built for `x86_64-linux` only.
@@ -24,11 +24,14 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | --- | --- |
 | `nix run .` (`rakazo-check`) | Checks a running install. See [Operations](operations.md#check-a-running-install). |
 | `nix run .#rakazo-update` | Moves the upstream pin, in a checkout of rakazo-nix. |
+| `nix run .#computer-image-publish` | Pushes the bot computer image with Nix and names its digest in `image-lock.json`. CI runs it. See [Releases](releases.md#the-bot-computer-image-with-nix). |
 | `nix run .#rakazo-secrets -- generate FILE` | Writes the missing secrets into an env file. `validate FILE` checks one. |
 | `nix run .#options-doc` | Rewrites the [server options](options-server.md) and [client options](options-client.md) references, in a checkout. |
 | `nix run .#rakazo-nix-tools -- policy ...` | The repository's commit and pull request rules. |
 
 `nix build .#server` builds Rakazo's server alone. Every other file in `pkgs/` is a package of the same name. `committed` (the commit-message linter) and `compose-drift` (the drift check, run by its two checks) are packages too. The `overlays` output is empty.
+
+`nix build .#computer-image` is what rakazo-nix adds to the bot computer image (Nix, direnv, devenv), and `.#computer-image.published` is the whole image that it publishes, which fetches upstream's. Both build a program that writes a docker archive to stdout.
 
 ## Checks
 
@@ -43,7 +46,7 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `web-socket` | A VM serves the web UI on the unix socket systemd creates for it: its owner and mode, socket activation, the group that may dial it, restarts and stops, and the tunnel connector's unit settings (the connector itself is not run). |
 | `rakazo-web-serve` | The wrapper that runs the web UI on its socket, run four ways against a stand-in bundle: socket activation, a `WEB_SOCKET` path, and refusing a live socket, a regular file, or no socket. |
 | `computer-isolation` | In VMs, bot networks reach the internet and DNS, not the host or its LAN. |
-| `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `upstream-update` | The tools, against fakes. |
+| `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `upstream-update`, `computer-image-publish` | The tools, against fakes. |
 | `nix-lint`, `shared-config`, `ci-pins`, `dependabot`, `check-names`, `workflows` | The repository's own files. |
 | `desktop-app`, `desktop-eval`, `desktop-pins`, `desktop-pins-hook`, `desktop-tailscale` | The client module and apps: evaluation, the pinned binaries and their update hook, and the Tailscale exposure of connectors. |
 | `devenv-root`, `devenv-shell`, `devenv-versions` | The development environment and the workspace template. |

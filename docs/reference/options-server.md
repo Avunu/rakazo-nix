@@ -494,6 +494,31 @@ string
 
 
 
+## services\.rakazo\.server\.computers\.nix\.enable
+
+
+
+Nix, direnv and devenv in every bot’s computer, with flakes on and Avunu’s public binary
+caches trusted\. Computers then start from the image rakazo-nix publishes, which is the
+pinned computer image with these added, unless ` computers.incus.image ` names another\.
+Needs ` computers.provider = "incus" `\. Raise ` computer.memory ` too: a dev shell needs more
+than the default (docs/production/computers\.md)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
 ## services\.rakazo\.server\.computers\.provider
 
 
