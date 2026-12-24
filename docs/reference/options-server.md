@@ -809,6 +809,141 @@ positive integer, meaning >0
 
 
 
+## services\.rakazo\.server\.oidc
+
+
+
+Sign users in through an OpenID Connect provider (single sign-on)\. Register
+` <publicUrl>/api/auth/callback/oidc ` there as the redirect URI\.
+
+
+
+*Type:*
+null or (submodule)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## services\.rakazo\.server\.oidc\.clientId
+
+
+
+The client id the provider knows this server by\.
+
+
+
+*Type:*
+non-empty string
+
+
+
+*Example:*
+
+```nix
+"rakazo"
+```
+
+
+
+## services\.rakazo\.server\.oidc\.clientSecretFile
+
+
+
+A file that holds the client secret and nothing else, outside the Nix
+store\. The API gets it as a systemd credential, so root may own it\.
+
+
+
+*Type:*
+absolute path (as a string, so the file is not copied into the Nix store)
+
+
+
+*Example:*
+
+```nix
+"/run/secrets/rakazo-oidc"
+```
+
+
+
+## services\.rakazo\.server\.oidc\.issuer
+
+
+
+The provider’s issuer, exactly as its discovery document
+(` <issuer>/.well-known/openid-configuration `) names it, with or
+without the trailing slash: the server compares the two\.
+
+
+
+*Type:*
+string matching the pattern https://\[^?\#\[:space:]]+
+
+
+
+*Example:*
+
+```nix
+"https://auth.example.com/application/o/rakazo/"
+```
+
+
+
+## services\.rakazo\.server\.oidc\.name
+
+
+
+What the sign-in button calls the provider\.
+
+
+
+*Type:*
+non-empty string
+
+
+
+*Default:*
+
+```nix
+"SSO"
+```
+
+
+
+## services\.rakazo\.server\.oidc\.only
+
+
+
+Allow no other sign-in: passwords are off, for sign-up and reset too\.
+The server makes an account at a user’s first sign-in only while
+signups are on, so this turns ` signups.enable ` on, and the provider
+decides who gets an account\. Limit it there: with a provider anyone can
+join, anyone can sign up\. ` false ` keeps passwords beside it, and leaves
+signups off, so only users who have an account can link it\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
 ## services\.rakazo\.server\.publicUrl
 
 
@@ -1015,9 +1150,9 @@ null
 
 Whether anyone who reaches the web UI may sign up\. Off by default: make
 the first account with ` rakazo first-account-link ` or
-` rakazo bootstrap-owner `\. Rakazo reads this only on the API’s very first
-start and stores it; changing it later has no effect (use the admin
-settings in the UI instead)\.
+` rakazo bootstrap-owner `\. The server takes this from its environment on
+every start; the UI cannot change it\. Accounts that exist keep signing in
+when it is off\.
 
 
 
@@ -1027,10 +1162,7 @@ boolean
 
 
 *Default:*
-
-```nix
-false
-```
+false; true with ` oidc.only `, where only the provider’s users can sign up
 
 
 
@@ -1038,10 +1170,10 @@ false
 
 
 
-Emails or ` @domain `s allowed to sign up\. Like ` signups.enable `, it is
-only read on the API’s first start\. A non-empty list makes users
-verify their email, which needs SMTP, so leave it empty on a
-loopback-only install\.
+Emails or ` @domain `s allowed to sign up, taken from here on every start,
+like ` signups.enable `\. A non-empty list makes users verify their email,
+which needs SMTP, so leave it empty on a loopback-only install\. With
+` oidc `, it refuses users whose provider does not say ` email_verified `\.
 
 
 

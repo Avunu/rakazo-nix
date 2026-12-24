@@ -603,13 +603,14 @@ in
     signups = {
       enable = mkOption {
         type = types.bool;
-        default = false;
+        default = cfg.oidc != null && cfg.oidc.only;
+        defaultText = lib.literalMD "false; true with `oidc.only`, where only the provider's users can sign up";
         description = ''
           Whether anyone who reaches the web UI may sign up. Off by default: make
           the first account with `rakazo first-account-link` or
-          `rakazo bootstrap-owner`. Rakazo reads this only on the API's very first
-          start and stores it; changing it later has no effect (use the admin
-          settings in the UI instead).
+          `rakazo bootstrap-owner`. The server takes this from its environment on
+          every start; the UI cannot change it. Accounts that exist keep signing in
+          when it is off.
         '';
       };
       firstAccountSetup = mkOption {
@@ -632,12 +633,65 @@ in
           "@example.com"
         ];
         description = ''
-          Emails or `@domain`s allowed to sign up. Like `signups.enable`, it is
-          only read on the API's first start. A non-empty list makes users
-          verify their email, which needs SMTP, so leave it empty on a
-          loopback-only install.
+          Emails or `@domain`s allowed to sign up, taken from here on every start,
+          like `signups.enable`. A non-empty list makes users verify their email,
+          which needs SMTP, so leave it empty on a loopback-only install. With
+          `oidc`, it refuses users whose provider does not say `email_verified`.
         '';
       };
+    };
+
+    oidc = mkOption {
+      default = null;
+      description = ''
+        Sign users in through an OpenID Connect provider (single sign-on). Register
+        `<publicUrl>/api/auth/callback/oidc` there as the redirect URI.
+      '';
+      type = types.nullOr (
+        types.submodule {
+          options = {
+            issuer = mkOption {
+              type = types.strMatching "https://[^?#[:space:]]+";
+              example = "https://auth.example.com/application/o/rakazo/";
+              description = ''
+                The provider's issuer, exactly as its discovery document
+                (`<issuer>/.well-known/openid-configuration`) names it, with or
+                without the trailing slash: the server compares the two.
+              '';
+            };
+            clientId = mkOption {
+              type = types.nonEmptyStr;
+              example = "rakazo";
+              description = "The client id the provider knows this server by.";
+            };
+            clientSecretFile = mkOption {
+              type = absolutePath;
+              example = "/run/secrets/rakazo-oidc";
+              description = ''
+                A file that holds the client secret and nothing else, outside the Nix
+                store. The API gets it as a systemd credential, so root may own it.
+              '';
+            };
+            name = mkOption {
+              type = types.nonEmptyStr;
+              default = "SSO";
+              description = "What the sign-in button calls the provider.";
+            };
+            only = mkOption {
+              type = types.bool;
+              default = true;
+              description = ''
+                Allow no other sign-in: passwords are off, for sign-up and reset too.
+                The server makes an account at a user's first sign-in only while
+                signups are on, so this turns `signups.enable` on, and the provider
+                decides who gets an account. Limit it there: with a provider anyone can
+                join, anyone can sign up. `false` keeps passwords beside it, and leaves
+                signups off, so only users who have an account can link it.
+              '';
+            };
+          };
+        }
+      );
     };
 
     # Upstream's non-secret variables, by upstream's names. The typed keys are declared here;
@@ -753,12 +807,31 @@ in
       SIGNUPS_ENABLED = cfg.signups.enable;
       SIGNUP_ALLOWLIST = cfg.signups.allowlist;
     }
+    // lib.optionalAttrs (cfg.oidc != null) {
+      AUTH_PASSWORD_ENABLED = !cfg.oidc.only;
+      OIDC_CLIENT_ID = cfg.oidc.clientId;
+      OIDC_ISSUER = cfg.oidc.issuer;
+      OIDC_NAME = cfg.oidc.name;
+    }
     // lib.optionalAttrs (cfg.localModels != null) {
       RAKAZO_LOCAL_MODELS = cfg.localModels.models;
       RAKAZO_LOCAL_MODELS_URL = cfg.localModels.url;
       RAKAZO_LOCAL_CONTEXT_WINDOW = cfg.localModels.contextWindow;
       RAKAZO_LOCAL_MAX_TOKENS = lib.mkDefault 4096;
     };
+
+    services.rakazo.server.units.api.credentials = lib.mkIf (cfg.oidc != null) {
+      OIDC_CLIENT_SECRET = cfg.oidc.clientSecretFile;
+    };
+
+    warnings =
+      lib.optional
+        (cfg.oidc != null && !cfg.oidc.only && cfg.signups.enable && cfg.signups.allowlist == [ ])
+        ''
+          services.rakazo.server: with signups.enable and oidc.only = false, anyone who reaches
+          the web UI can sign up with a password, whoever the OpenID Connect provider admits.
+          Set oidc.only = true, or signups.allowlist.
+        '';
 
     # api, worker and supervisor run as `rakazo`, which owns the app data. The web
     # server and the migration, which have no use for it, get users of their own.
