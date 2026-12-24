@@ -11,7 +11,7 @@ name order, so number them: `0001-short-name.patch`.
   dependencies are fetched from upstream's own lock, before any patch.
 - A patch may only touch what the server build keeps: the projects the api, worker, web
   and supervisor run (`pkgs/server/default.nix`).
-- Patches change the server only. The bot computer image is upstream's.
+- Patches change the server only. The bot computer takes its scripts from the unpatched source.
 - Patches carry their tests, in upstream's style. `checks.x86_64-linux.patches-apply` says
   quickly whether they still apply after the pin moves, and `patches-vitest` runs upstream's
   tests for the projects they touch before and after. Offer each one upstream and delete it
@@ -22,5 +22,6 @@ name order, so number them: `0001-short-name.patch`.
 | `0001-mcp-private-hosts.patch` | `MCP_PRIVATE_HOSTS` (comma-separated hostnames) | `services.rakazo.server.connectors.privateHosts` (`modules/server/connectors.nix`) |
 | `0002-incus-home-mount.patch` | `INCUS_SANDBOX_HOME_MOUNT` (`true`) | `modules/incus.nix`, in `settings` (API and worker) |
 | `0003-incus-exec-end-frame.patch` | none | Backport of upstream #8725 (in v0.29.0): Incus computers start again on Incus newer than 7.0.2. Delete when the pin reaches v0.29.0 |
+| `0004-incus-server-image.patch` | `INCUS_SANDBOX_COMPUTER_IMAGE` (`incus-image://<alias>`) | `modules/incus.nix`: the NixOS computer, imported from the store |
 
 See `docs/production/connectors.md`.

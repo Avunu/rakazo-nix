@@ -12,6 +12,7 @@ let
       inherit (inputs) pnpm2nix;
       nodeLib = inputs.nix-devops.lib.node;
       upstream = inputs.rakazo;
+      nixosCommon = inputs.nixos-common.nixosModules.default;
       carriedPatches = import ./patches.nix lib;
       inherit imageLock;
       # The bot computer image, by the name the supervisor starts bots from.

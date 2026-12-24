@@ -16,12 +16,6 @@
       "name": "postgres",
       "tag": "16",
       "digest": "sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5"
-    },
-    "computer-nix": {
-      "name": "ghcr.io/avunu/rakazo-nix/computer",
-      "tag": "0.26.0-665vp7in597i",
-      "digest": "sha256:c629f5e1801d7f55e16cad292442cd59bb67e820826987e3e33a3bc8d85d9b3c",
-      "base": "sha256:d3d3d0299f4babd414d918479b4ad45c156cceeab40c1ea79b3e1a74bc60c45d"
     }
   },
   "version": "0.26.0"

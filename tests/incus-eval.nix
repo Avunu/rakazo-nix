@@ -5,7 +5,7 @@
   nixosModules,
   runCommand,
   system,
-  imageLock,
+  computer,
 }:
 let
   eval =
@@ -62,58 +62,38 @@ let
   };
   docker = eval { services.rakazo.server.computers.provider = lib.mkForce "docker"; };
   unlimited = eval { services.rakazo.server.computer.memory = null; };
-  withNix = eval { services.rakazo.server.computers.nix.enable = true; };
-  ownNixImage = eval {
-    services.rakazo.server.computers = {
-      nix.enable = true;
-      incus.image = "ghcr.io/example/computer:nix";
+  registryImage = eval {
+    services.rakazo.server.computers.incus.image = "ghcr.io/example/rakazo/computer:v1";
+  };
+  extended = eval {
+    services.rakazo.server.computers.incus.modules = [ { environment.etc."extra".text = "1"; } ];
+  };
+  modulesOnRegistryImage = eval {
+    services.rakazo.server.computers.incus = {
+      image = "ghcr.io/example/rakazo/computer:v1";
+      modules = [ { } ];
     };
   };
-  nixOnDocker = eval {
-    services.rakazo.server.computers = {
-      nix.enable = true;
-      provider = lib.mkForce "docker";
-    };
-  };
-  # The published image with Nix, as the lock names it: only while it is built on the pinned one.
-  nixImage = import ../lib/nix-computer-image.nix;
-  lockWith = base: {
-    images = {
-      computer.digest = "sha256:new";
-      computer-nix = {
-        name = "ghcr.io/example/computer";
-        digest = "sha256:nix";
-        inherit base;
-      };
-    };
-  };
+  oldNixOption = eval { services.rakazo.server.computers.nix.enable = true; };
   badImage = eval { services.rakazo.server.computers.incus.image = "computer:latest"; };
 
   failed = config: lib.filter (a: !a.assertion) config.assertions;
   units = config: config.services.rakazo.server.units;
   env = config: unit: config.systemd.services."rakazo-${unit}".environment;
   drv = config: builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
-  acl = builtins.fromJSON (
-    builtins.readFile (
-      lib.findFirst (p: lib.hasSuffix "-acl.yaml" (toString p)) null (
-        map (p: p) default.systemd.services.rakazo-incus-setup.restartTriggers
+  # What the setup gives Incus, by name.
+  doc =
+    config: name:
+    builtins.fromJSON (
+      builtins.readFile (
+        lib.findFirst (
+          p: lib.hasSuffix "-${name}.yaml" (toString p)
+        ) null config.systemd.services.rakazo-incus-setup.restartTriggers
       )
-    )
-  );
-  project = builtins.fromJSON (
-    builtins.readFile (
-      lib.findFirst (
-        p: lib.hasSuffix "-project.yaml" (toString p)
-      ) null default.systemd.services.rakazo-incus-setup.restartTriggers
-    )
-  );
-  profile = builtins.fromJSON (
-    builtins.readFile (
-      lib.findFirst (
-        p: lib.hasSuffix "-profile.yaml" (toString p)
-      ) null default.systemd.services.rakazo-incus-setup.restartTriggers
-    )
-  );
+    );
+  acl = doc default "acl";
+  project = doc default "project";
+  profile = doc default "profile";
   egressDestinations = lib.concatStringsSep "," (map (r: r.destination) acl.egress);
 in
 assert lib.assertMsg (failed default == [ ])
@@ -131,9 +111,25 @@ assert lib.all (unit: !lib.any (lib.hasPrefix "INCUS_") (lib.attrNames (env defa
   ]
 );
 assert (env default "api").INCUS_SANDBOX_PROJECT == "rakazo";
+# The computer is this flake's NixOS system, under an alias that names its content, and no image
+# server is allowed. An image from a registry is still possible.
+assert (env default "api").INCUS_SANDBOX_COMPUTER_IMAGE == "incus-image://${computer.alias}";
+assert project.config."restricted.images.servers" == "none.invalid";
+assert profile.config."environment.HOME" == "/home/rakazo";
 assert
-  (env default "api").INCUS_SANDBOX_COMPUTER_IMAGE
-  == "${imageLock.images.computer.name}@${imageLock.images.computer.digest}";
+  (env registryImage "api").INCUS_SANDBOX_COMPUTER_IMAGE == "ghcr.io/example/rakazo/computer:v1";
+assert (doc registryImage "project").config."restricted.images.servers" == "ghcr.io";
+assert !((doc registryImage "profile").config ? "environment.HOME");
+assert
+  (env extended "api").INCUS_SANDBOX_COMPUTER_IMAGE != (env default "api")
+  .INCUS_SANDBOX_COMPUTER_IMAGE;
+assert lib.any (a: lib.hasInfix "is for the NixOS computer" a.message) (
+  failed modulesOnRegistryImage
+);
+# The option that chose an image with Nix does nothing now, and says so.
+assert failed oldNixOption == [ ];
+assert lib.any (lib.hasInfix "computers.nix.enable") oldNixOption.warnings;
+assert drv oldNixOption == drv default;
 assert (env default "api").INCUS_SANDBOX_HOME_MOUNT == "true";
 assert (env default "worker").INCUS_SANDBOX_HOME_MOUNT == "true";
 assert (env default "api").INCUS_SANDBOX_MEMORY_LIMIT == "1536MiB";
@@ -155,15 +151,7 @@ assert lib.any (r: r.startGid == 1000 && r.count == 1) default.users.users.root.
 assert project.config."restricted.devices.disk.paths" == "/var/lib/rakazo/appdata/homes";
 assert project.config."restricted.idmap.uid" == "1000" && project.config.restricted == "true";
 assert !(env noMount "api" ? INCUS_SANDBOX_HOME_MOUNT);
-assert
-  !(builtins.fromJSON (
-    builtins.readFile (
-      lib.findFirst (
-        p: lib.hasSuffix "-project.yaml" (toString p)
-      ) null noMount.systemd.services.rakazo-incus-setup.restartTriggers
-    )
-  )).config
-    ? "restricted.devices.disk";
+assert !((doc noMount "project").config ? "restricted.devices.disk");
 # The bridge: DHCP and DNS open on it, and no IPv6.
 assert
   default.networking.firewall.interfaces.rakazo0.allowedUDPPorts == [
@@ -224,18 +212,6 @@ assert !docker.virtualisation.incus.enable;
 # Refusals.
 assert lib.any (a: lib.hasInfix "computer.memory" a.message) (failed unlimited);
 assert lib.any (a: lib.hasInfix "must name a registry" a.message) (failed badImage);
-# computers.nix.enable: the published image with Nix, or a refusal while there is none.
-assert nixImage (lockWith "sha256:new") == "ghcr.io/example/computer@sha256:nix";
-assert nixImage (lockWith "sha256:old") == null;
-assert nixImage { images.computer.digest = "sha256:new"; } == null;
-assert
-  if nixImage imageLock == null then
-    lib.any (a: lib.hasInfix "names no published image" a.message) (failed withNix)
-  else
-    failed withNix == [ ] && (env withNix "api").INCUS_SANDBOX_COMPUTER_IMAGE == nixImage imageLock;
-assert failed ownNixImage == [ ];
-assert (env ownNixImage "api").INCUS_SANDBOX_COMPUTER_IMAGE == "ghcr.io/example/computer:nix";
-assert lib.any (a: lib.hasInfix "needs computers.provider" a.message) (failed nixOnDocker);
 runCommand "rakazo-incus-eval" { } ''
   echo ${drv default} ${drv nspawn} ${drv sized} ${drv userns}
   touch $out

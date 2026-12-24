@@ -22,6 +22,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
     };
+    # The NixOS modules Avunu's machines share: a bot's computer is one of them.
+    nixos-common = {
+      url = "github:Avunu/nixos-common/release";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.nix-devops.follows = "nix-devops";
+    };
     # pnpm2nix's lockfile.nix turns the lock into one fetch per package. A source tree, not
     # a flake, so its own inputs add nothing to this lock.
     pnpm2nix = {

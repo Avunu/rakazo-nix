@@ -1,6 +1,6 @@
 ---
 title: Bot computers on Incus
-description: Run each bot computer as an unprivileged Incus container.
+description: Run each bot computer as a NixOS system in an unprivileged Incus container.
 nav_title: Computers
 order: 15
 tags: [production, incus]
@@ -8,8 +8,8 @@ updated: 2026-12-24
 ---
 
 `services.rakazo.server.computers.provider = "incus"` runs each bot's computer as an unprivileged
-[Incus](https://linuxcontainers.org/incus/) container on the same host, started from the
-published computer image. Nothing needs Docker or the supervisor. This page covers what the
+[Incus](https://linuxcontainers.org/incus/) container on the same host. The computer is a NixOS
+system that this flake builds, with the desktop Rakazo drives and Nix for development. Nothing needs Docker or the supervisor. This page covers what the
 module sets up, what the host must provide, and what it does not protect against.
 
 ```nix
@@ -20,7 +20,7 @@ module sets up, what the host must provide, and what it does not protect against
     # Optional, with their defaults:
     # computers.incus.settings."limits.containers" = 8;
     # computers.incus.bridge.address = "10.77.0.1/24";
-    computer.memory = "2g"; # per computer, as for Docker
+    computer.memory = "6g"; # per computer; the default is too little for a dev shell
   };
 }
 ```
@@ -30,7 +30,8 @@ module sets up, what the host must provide, and what it does not protect against
 | Piece | What |
 | --- | --- |
 | Incus | `virtualisation.incus` with a `dir` storage pool (or ZFS, [below](#in-a-user-namespace-with-zfs)) and the bridge `rakazo0` (IPv4 NAT, `ipv6.address = none`), listening on `127.0.0.1:8443` |
-| Project | `rakazo`, restricted, with its own default profile, `limits.containers`, and the computer image's registry as its only image server |
+| Project | `rakazo`, restricted, with its own default profile, `limits.containers`, and no image server allowed |
+| Computer image | imported from the host's Nix store before the API and worker start, under an alias that names its content (`nixos-<hash>`); the setup deletes the earlier ones it imported |
 | Network ACL | `rakazo-computers` on every computer's NIC: egress to private, link-local, multicast, cloud-metadata and tailnet ranges is rejected (v4 and v6); ingress only on the screen port from the bridge's own address |
 | Certificate | made on first start in `/var/lib/rakazo-incus`, trusted by Incus as restricted to the project; it cannot touch other projects, networks, ACLs or the project's own restrictions |
 | API and worker | `INCUS_SANDBOX_*` in `settings`; certificate, key and the server's certificate in `units.{api,worker}.credentials`; `rakazo-incus-setup.service` runs before both |
@@ -40,10 +41,6 @@ module sets up, what the host must provide, and what it does not protect against
 `computer.memory`, `computer.cpus` and `computer.pidsLimit` become the Incus limits.
 `computer.memory = null` and `computer.pidsLimit = null` are refused: upstream's provider
 would fall back to its own defaults.
-
-The computer image defaults to the release the server is pinned to, by digest
-(`computers.incus.image`). It must come from an https registry; Incus pulls it for the first
-computer, which can take minutes. The image and the server must be the same release.
 
 ### The home mount
 
@@ -64,48 +61,60 @@ copied. This needs:
 Incus refuses the disk device's `shift` option in a project that restricts disk paths, so the
 patch maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` instead.
 
-## Nix in the computers
+## The computer
+
+`pkgs/computer` is a NixOS system made of two things:
+
+- Avunu's development machine, from [nixos-common](https://github.com/Avunu/nixos-common): Nix with
+  flakes, the public caches of odoo-nix, frappe-nix, nix-devops, rakazo-nix, wordpress-nix and
+  devenv, direnv with nix-direnv, devenv, git, gh, Node, Python, and nix-ld with the libraries
+  that downloaded toolchains and browsers need.
+- What Rakazo needs: its scripts, from the same pinned source as the server, so the two always
+  match; an X server with fluxbox, x11vnc and noVNC; and Chromium. Rakazo names paths of its own
+  Debian image, such as `/usr/local/bin`, and those are links.
+
+systemd is its init. The bot is uid 1000, with no sudo and no way to become root. Nix works
+through its daemon, which does not trust the bot: a cache that only a project's `nixConfig` names is
+not used, so add it with `computers.incus.modules`:
 
 ```nix
 {
-  services.rakazo.server = {
-    computers.provider = "incus";
-    computers.nix.enable = true;
-    computer.memory = "6g"; # the default is far too little for a dev shell
-  };
+  services.rakazo.server.computers.incus.modules = [
+    ({ pkgs, ... }: {
+      environment.systemPackages = [ pkgs.go ];
+      nix.settings.extra-substituters = [ "https://cache.example.com" ];
+      nix.settings.extra-trusted-public-keys = [ "cache.example.com-1:..." ];
+    })
+  ];
 }
 ```
 
-Every bot's computer then starts from the image rakazo-nix publishes,
-`ghcr.io/avunu/rakazo-nix/computer`: the pinned computer image with Nix, direnv (with nix-direnv)
-and devenv added (`pkgs/computer-image.nix`). Rakazo uses one image for all bots, so this is for
-every bot on the instance. What the image sets up:
+These apply to every bot, since Rakazo uses one image for all, and the host then builds the image
+itself. A bot can also run a tool on its own, with `nix shell nixpkgs#go`.
 
-- The image's user owns `/nix`, so Nix runs without a daemon or root. The tools are last on
-  `PATH`, after Debian's own.
-- `/etc/nix/nix.conf` turns flakes on and trusts the public caches of odoo-nix, frappe-nix,
-  nix-devops, rakazo-nix and devenv. A computer reads them and can push to none.
+**Updates** come with the server. A newer rakazo-nix brings a newer computer, and the next
+computer that starts uses it. There is nothing to update inside one, because a computer is
+deleted when it sleeps.
+
+**Know the limits:**
+
+- `/nix` goes with the computer when it sleeps, and only the home stays. The next computer
+  downloads a project's shell again. Links from the home into the old store (`result`, `.direnv`)
+  dangle until the shell is opened again; nix-direnv notices and renews its own. Do not
+  `nix profile install`: the profile would be such a link.
 - `sandbox = false`, because Rakazo starts computers with `security.nesting = false`. A build that
-  no cache holds therefore sees the network and the rest of the computer. A package whose tests
-  expect no network can fail here and build elsewhere, so keep what a project's shell needs in a
-  cache.
-
-A shell command that a bot runs is not interactive, so direnv's hook does nothing: use
-`nix develop -c <command>` or `direnv exec . <command>`.
-
-`/nix` goes with the computer when it sleeps, and only the home stays. The next computer has the
-image's own store and downloads a project's shell again. Links from the home into the old store
-(`result`, `.direnv`) dangle until the shell is opened again; nix-direnv notices and renews its
-own. Do not `nix profile install`: the profile would be such a link.
+  no cache holds therefore sees the network. A package whose tests expect no network can fail here
+  and build elsewhere, so keep what a project's shell needs in a cache.
+- A shell command that a bot runs is not interactive, so direnv's hook does nothing: use
+  `nix develop -c <command>` or `direnv exec . <command>`.
+- NixOS VM tests cannot run in a computer: it has no KVM.
 
 Opening the dev shell of an Odoo addons repository (edi-addons) for the first time downloaded
-2.9 GB, left 12 GB in `/nix`, and used up to 2.9 GB of memory besides the page cache. With the
-shell's paths already there it opened in 5 seconds. NixOS VM tests cannot run in a computer: it
-has no KVM.
+2.9 GB, left 12 GB in `/nix`, and used up to 2.9 GB of memory besides the page cache.
 
-The option is refused while `image-lock.json` names no image with Nix for the pinned release
-([Releases](../reference/releases.md#the-bot-computer-image-with-nix)). To use a build of your own,
-push `nix build .#computer-image.published` to a registry and name it in `computers.incus.image`.
+**Another image.** `computers.incus.image` names one in an https registry, which Incus pulls for
+the first computer. It must be from the same Rakazo release as the server, as upstream's is by the
+digest in `image-lock.json`.
 
 ## Host requirements
 
@@ -214,16 +223,15 @@ next computer. `tests/incus-computers.nix` shows that with a 100 MiB file and a 
 | Check | What it proves |
 | --- | --- |
 | `incus-eval` | The module's values: environment, credentials, ACL ranges, project restrictions, uid and subuid, firewall ports, `boot.isContainer`, and the refusals |
-| `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed). The image carries Nix as `computers.nix.enable`'s does: a bot installs PostgreSQL from a binary cache, builds a derivation and runs the database, and the next computer starts from the image's own store |
+| `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed). A computer's older images are dropped, an operator's own kept |
+| `computer-boot` | The computer's image alone, in an Incus with the settings Rakazo gives an instance: nothing fails to start, the desktop and browser answer, and a bot, as uid 1000, uses Nix (a binary cache, a build, PostgreSQL) and runs a program that was not built for NixOS |
 | `incus-nspawn` | The same scenario with the stack and its Incus inside a systemd-nspawn container configured as above |
-
 | `incus-userns` | The same scenario again, in a container with a user namespace and a delegated dataset, as [above](#in-a-user-namespace-with-zfs). Then: a computer is a clone with a disk limit; the container's root tries for other datasets (mounted ones and a replica nobody has mounted), the pool, its own quota, the kernel's settings, the host's store and Nix daemon, and a computer's root does the same, and nothing of the host's has changed; the quota holds; computers from before a restart, a reboot or a kill are swept; and an empty dataset, as on a machine the server never ran on, is filled again |
 
-All of them run with a stand-in computer image in `nix flake check`, so nothing multi-GB is fetched.
-The same scenarios with the published image, fetched by the digest in `image-lock.json`:
+They need no network. The scenarios with upstream's published image, fetched by the digest in
+`image-lock.json`:
 
 ```sh
-nix build .#checks.x86_64-linux.incus-computers.real --max-jobs 2
-nix build .#checks.x86_64-linux.incus-computers.realNix --max-jobs 2 # with Nix added
-nix build .#checks.x86_64-linux.incus-nspawn.real --max-jobs 2
+nix build .#checks.x86_64-linux.incus-computers.upstream --max-jobs 2
+nix build .#checks.x86_64-linux.incus-nspawn.upstream --max-jobs 2
 ```
