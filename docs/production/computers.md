@@ -29,7 +29,7 @@ module sets up, what the host must provide, and what it does not protect against
 
 | Piece | What |
 | --- | --- |
-| Incus | `virtualisation.incus` with a `dir` storage pool and the bridge `rakazo0` (IPv4 NAT, `ipv6.address = none`), listening on `127.0.0.1:8443` |
+| Incus | `virtualisation.incus` with a `dir` storage pool (or ZFS, [below](#in-a-user-namespace-with-zfs)) and the bridge `rakazo0` (IPv4 NAT, `ipv6.address = none`), listening on `127.0.0.1:8443` |
 | Project | `rakazo`, restricted, with its own default profile, `limits.containers`, and the computer image's registry as its only image server |
 | Network ACL | `rakazo-computers` on every computer's NIC: egress to private, link-local, multicast, cloud-metadata and tailnet ranges is rejected (v4 and v6); ingress only on the screen port from the bridge's own address |
 | Certificate | made on first start in `/var/lib/rakazo-incus`, trusted by Incus as restricted to the project; it cannot touch other projects, networks, ACLs or the project's own restrictions |
@@ -126,12 +126,61 @@ the host that runs the container. A container cannot load modules or write most 
 | Root's subuid and subgid ranges: NixOS's Incus module's `1000000:1000000000`, and `1000:1` from this module | Instances' isolated id maps, and the home mount |
 | A local filesystem for `/var/lib/incus` with space for the image (several GB) and each computer's root disk | The `dir` pool has no quota per computer |
 
-Never pass `/dev/zfs` into the container: it exposes the node's whole storage pool. Use the
-`dir` pool on a path of the container's own.
+In a container without a user namespace of its own, never pass `/dev/zfs` in: it exposes the
+node's whole storage pool. Use the `dir` pool on a path of the container's own, and know that the
+container's root is in effect the host's.
 
 Not available on this setup: the protected sign-in browser and compute GPUs. AppArmor does not
 confine instances inside a container, so the boundary for what a bot's code does is the
 unprivileged instance and the kernel.
+
+## In a user namespace, with ZFS
+
+Root in a container without a user namespace is the host's root with some things hidden from it.
+To run bots for people you do not trust with the host, give the container a user namespace of its
+own (systemd-nspawn's `--private-users`), and tell the module:
+
+```nix
+{
+  services.rakazo.server.computers.incus = {
+    userNamespace.enable = true;
+    storage = {
+      driver = "zfs";
+      dataset = "tank/rakazo"; # exists, delegated to the namespace, with a quota
+      computerDiskSize = "20GiB";
+    };
+  };
+}
+```
+
+A ZFS dataset can be delegated to a user namespace (`zfs zone`, OpenZFS 2.2 and later), so Incus
+can drive ZFS there and reach no other dataset. A computer is then a clone of the image, made in
+an instant, with a disk limit of its own. The module puts Incus's own state (`/var/lib/incus`) on
+the same dataset, because its database and its pool are no use without each other. Nothing on it
+needs a backup or has to move with the server: a computer lasts until it sleeps, its home is in
+the server's state directory, and an empty dataset is filled again. At each boot the module
+deletes the computers it finds, which are from before it.
+
+What the host does for such a container, besides the kernel modules, sysctls and `/dev/fuse` above:
+
+| What | Why |
+| --- | --- |
+| `--private-users=<first id>:1048576`, `--private-users-ownership=map`, and `:idmap` on each bind mount | The namespace, with enough ids for the computers' own (`userNamespace.idCount`), and files on disk that keep their owners |
+| An unmasked proc and sysfs mounted somewhere in the container | A nested namespace may mount either only where one is fully visible, and here the container's root may not make them. `incus-nesting-mounts.service` waits for them |
+| Every file named in `/sys/kernel/cgroup/delegate` owned by the container's root, in its top cgroup | systemd-nspawn hands over only some. LXC takes a cgroup without all of them for one it may not use, and then **sets no memory or process limit on any computer**. The same service waits for this |
+| `/dev/zfs` bound and allowed (`rw`), `/sys/module/zfs` bound read-only | The ZFS tools |
+| The dataset with `zoned=on`, and `zfs zone <the container's user namespace> <dataset>` after each start, a reboot of the container included | The delegation. `rakazo-incus-storage.service` waits for it |
+| The Nix daemon's socket hidden (`--inaccessible=`) | The container's root could otherwise fill the host's store |
+
+`CAP_BPF` is not needed. `tests/support/container-delegate.py` is a host's half of the third to the
+fifth row, as the test runs it.
+
+lxcfs cannot start in such a container as upstream ships it, so the module runs it with a two-word
+patch (`MS_REC` on two bind mounts).
+
+What this does not contain: the kernel is shared, and root in the container may give it ZFS send
+streams of its own making to receive, nftables rules and mounts. A computer sees `/dev/zfs`,
+because Incus binds it into every one; ZFS shows a computer's namespace no dataset and no pool.
 
 ## What is and is not blocked
 
@@ -168,7 +217,9 @@ next computer. `tests/incus-computers.nix` shows that with a 100 MiB file and a 
 | `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed). The image carries Nix as `computers.nix.enable`'s does: a bot installs PostgreSQL from a binary cache, builds a derivation and runs the database, and the next computer starts from the image's own store |
 | `incus-nspawn` | The same scenario with the stack and its Incus inside a systemd-nspawn container configured as above |
 
-Both run with a stand-in computer image in `nix flake check`, so nothing multi-GB is fetched.
+| `incus-userns` | The same scenario again, in a container with a user namespace and a delegated dataset, as [above](#in-a-user-namespace-with-zfs). Then: a computer is a clone with a disk limit; the container's root tries for other datasets (mounted ones and a replica nobody has mounted), the pool, its own quota, the kernel's settings, the host's store and Nix daemon, and a computer's root does the same, and nothing of the host's has changed; the quota holds; computers from before a restart, a reboot or a kill are swept; and an empty dataset, as on a machine the server never ran on, is filled again |
+
+All of them run with a stand-in computer image in `nix flake check`, so nothing multi-GB is fetched.
 The same scenarios with the published image, fetched by the digest in `image-lock.json`:
 
 ```sh

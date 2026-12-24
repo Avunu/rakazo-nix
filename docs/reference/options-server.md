@@ -462,8 +462,8 @@ open submodule of attribute set of (boolean or signed integer or string)
 
 
 
-Most computers the project may hold at once\. A ` dir ` pool has no disk quota per
-computer, so this and the memory limit are the budget\.
+Most computers the project may hold at once\. A ` dir ` pool has no disk limit per
+computer, so there this and the memory limit are the budget\.
 
 
 
@@ -472,12 +472,116 @@ positive integer, meaning >0
 
 
 
+## services\.rakazo\.server\.computers\.incus\.storage\.computerDiskSize
+
+
+
+Disk limit of one computer’s root disk, with ` driver = "zfs" `\. ` null ` is no limit but
+the dataset’s quota\. A bot’s home is not on it\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+"20GiB"
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.storage\.dataset
+
+
+
+The ZFS dataset for ` driver = "zfs" `, which must exist and be used for nothing
+else\. The module makes two children: ` pool `, the storage pool, and ` state `,
+mounted at /var/lib/incus\. It holds the image and the root disks of running
+computers, and nothing that a sleep would not delete: it needs no backup and no
+replication, and an empty one is filled again\. Put a quota on it\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"tank/rakazo"
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.storage\.driver
+
+
+
+What the storage pool is\. ` dir ` keeps computers as directories under /var/lib/incus,
+on whatever local filesystem that is: every computer is a full copy of the image,
+with no disk limit\. ` zfs ` gives Incus ` storage.dataset ` to drive: a computer is a
+clone of the image, with a disk limit of its own\.
+
+In a container, ` zfs ` needs ` userNamespace ` and a dataset the host has delegated to
+that namespace\. Without a user namespace, never give a nested Incus /dev/zfs: it
+then controls every pool of the host\.
+
+
+
+*Type:*
+one of “dir”, “zfs”
+
+
+
+*Default:*
+
+```nix
+"dir"
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.storage\.zfsPackage
+
+
+
+The ZFS tools Incus uses\. Take the ones that match the host’s kernel module\.
+
+
+
+*Type:*
+package
+
+
+
+*Default:*
+
+```nix
+pkgs.zfs
+```
+
+
+
 ## services\.rakazo\.server\.computers\.incus\.storagePool
 
 
 
-The ` dir ` storage pool for computers’ root disks, under /var/lib/incus\. Put that on
-local storage\. Never give a nested Incus a ZFS device: it exposes the host’s pools\.
+The name of the storage pool for computers’ root disks\. What it is on is
+` storage.driver `\.
 
 
 
@@ -490,6 +594,53 @@ string
 
 ```nix
 "default"
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.userNamespace\.enable
+
+
+
+Whether this system is a container that its host runs in a user namespace of its own
+(systemd-nspawn’s ` --private-users `), so that root here is nobody on the host\. Then
+Incus cannot use a cgroup BPF program and does not need ` CAP_BPF `, and the host has to
+mount an unmasked proc and sysfs in this container, which its root may not do itself
+(docs/production/computers\.md)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.userNamespace\.idCount
+
+
+
+How many ids the namespace has (the second number of ` --private-users `)\. The
+computers’ ids are taken from 65536 up to it\.
+
+
+
+*Type:*
+integer between 131072 and 2147483647 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+1048576
 ```
 
 

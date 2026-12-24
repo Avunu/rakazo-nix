@@ -52,7 +52,7 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `devenv-root`, `devenv-shell`, `devenv-versions` | The development environment and the workspace template. |
 | `meetings-eval`, `meetings-service`, `meeting-record`, `meeting-notify`, `meeting-transcribe`, `beeper-bridge-service` | The meeting tools and the Beeper bridge, against fakes and in a VM. |
 | `patches-apply`, `patches-eval`, `patches-vitest`, `patches-mcp-vm`, `patches-incus-vm` | The carried patches apply to the pinned source, and their behaviour. |
-| `incus-eval`, `incus-computers`, `incus-nspawn` | The Incus provider: evaluation, and computers in VMs. |
+| `incus-eval`, `incus-computers`, `incus-nspawn`, `incus-userns` | The Incus provider: evaluation, and computers in VMs. |
 | `server-upgrade` | A VM migrates, rolls a failed migration back, and starts again. |
 | `options-doc` | The options reference can be generated. |
 

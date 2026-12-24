@@ -56,6 +56,8 @@ let
           diskSize = 32768;
         };
         networking.hostId = "01234567";
+        # The scenario runs a computer into its memory limit; test VMs panic at that.
+        boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
         services.rakazo.server = {
           enable = true;
           computers = {
