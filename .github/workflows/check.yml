@@ -53,9 +53,11 @@ jobs:
         with:
           magic-nix-cache: "true"
 
+      # Three builds at a time, as samba-nix does: with every VM test at once (up to 12 GiB
+      # each), VMs did not finish booting, or several were killed together.
       - name: nix flake check
         shell: bash # -o pipefail, through the tee
-        run: nix flake check -L 2>&1 | tee "$RUNNER_TEMP/nix.log"
+        run: nix flake check -L --max-jobs 3 2>&1 | tee "$RUNNER_TEMP/nix.log"
 
       - if: failure()
         uses: Avunu/nix-devops/.github/actions/nix-failures@168872a73903b365356f689b0feb5b6ffa349e94 # v1.12.0
