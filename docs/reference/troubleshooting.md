@@ -30,7 +30,7 @@ If `publicUrl` is not the loopback address, you are probably on `http://127.0.0.
 
 ## Nobody can register
 
-Signups are closed by default (`signups.enable = false`). Make the owner with `sudo rakazo first-account-link` or `sudo rakazo bootstrap-owner <email>` ([Server](../production/server.md)). `signups.enable` and `signups.allowlist` are read only on the API's first start. Change signups afterwards in the admin settings of the UI. A non-empty allowlist also makes users verify their email, which needs SMTP.
+Signups are closed by default (`signups.enable = false`). Make the owner with `sudo rakazo first-account-link` or `sudo rakazo bootstrap-owner <email>` ([Server](../production/server.md)). `signups.enable` and `signups.allowlist` are read on every start, so change them in the configuration; the UI has no setting for them. A non-empty allowlist also makes users verify their email, which needs SMTP.
 
 ## The build says the image lock and the upstream disagree
 

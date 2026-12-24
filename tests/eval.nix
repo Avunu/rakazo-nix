@@ -95,6 +95,51 @@ let
       signups.enable = true;
     };
   };
+  oidcConfig = {
+    issuer = "https://auth.example.com/application/o/rakazo/";
+    clientId = "rakazo";
+    clientSecretFile = "/run/secrets/rakazo-oidc";
+    name = "Example";
+  };
+  oidc = evalHost {
+    services.rakazo.server = {
+      enable = true;
+      publicUrl = "https://rakazo.example.com";
+      oidc = oidcConfig;
+    };
+  };
+  oidcClosed = evalHost {
+    services.rakazo.server = {
+      enable = true;
+      oidc = oidcConfig;
+      signups.enable = false;
+    };
+  };
+  oidcAndPasswords = evalHost {
+    services.rakazo.server = {
+      enable = true;
+      oidc = oidcConfig // {
+        only = false;
+      };
+    };
+  };
+  oidcOpen = evalHost {
+    services.rakazo.server = {
+      enable = true;
+      oidc = oidcConfig // {
+        only = false;
+      };
+      signups.enable = true;
+    };
+  };
+  oidcStoreSecret = evalHost {
+    services.rakazo.server = {
+      enable = true;
+      oidc = oidcConfig // {
+        clientSecretFile = "${builtins.storeDir}/secret";
+      };
+    };
+  };
   noMigrate = evalHost {
     services.rakazo.server = {
       enable = true;
@@ -469,6 +514,37 @@ let
       has (envOf enabled "api") "SIGNUPS_ENABLED" "false"
       && has (envOf enabled "api") "RAKAZO_FIRST_ACCOUNT_SETUP" "true"
       && !(envOf openSignups "api" ? RAKAZO_FIRST_ACCOUNT_SETUP)
+    ))
+    (expect "oidc: single sign-on alone, with accounts for whoever the provider admits" (
+      let
+        api = envOf oidc "api";
+      in
+      evaluates oidc != ""
+      && has api "OIDC_ISSUER" "https://auth.example.com/application/o/rakazo/"
+      && has api "OIDC_CLIENT_ID" "rakazo"
+      && has api "OIDC_NAME" "Example"
+      && has api "AUTH_PASSWORD_ENABLED" "false"
+      && has api "SIGNUPS_ENABLED" "true"
+      && !(api ? RAKAZO_FIRST_ACCOUNT_SETUP)
+      && oidc.warnings == enabled.warnings
+      && has (envOf oidcClosed "api") "SIGNUPS_ENABLED" "false"
+      && !(envOf oidcClosed "api" ? RAKAZO_FIRST_ACCOUNT_SETUP)
+    ))
+    (expect "oidc: the client secret is a credential of the api alone, never a setting or in the store"
+      (
+        lib.elem "OIDC_CLIENT_SECRET:/run/secrets/rakazo-oidc" (unit oidc "api")
+        .serviceConfig.LoadCredential
+        && !(lib.any (lib.hasPrefix "OIDC_CLIENT_SECRET:") (unit oidc "worker")
+        .serviceConfig.LoadCredential)
+        && !(envOf oidc "api" ? OIDC_CLIENT_SECRET)
+        && failedAssertions oidcStoreSecret != [ ]
+      )
+    )
+    (expect "oidc.only = false keeps passwords and closed signups, and open ones are warned about" (
+      has (envOf oidcAndPasswords "api") "AUTH_PASSWORD_ENABLED" "true"
+      && has (envOf oidcAndPasswords "api") "SIGNUPS_ENABLED" "false"
+      && oidcAndPasswords.warnings == enabled.warnings
+      && lib.any (lib.hasInfix "oidc.only") oidcOpen.warnings
     ))
     (expect "publicUrl is the origin of every link, and the web server accepts its host" (
       has (envOf enabled "api") "WEB_ORIGIN" "http://127.0.0.1:5173"

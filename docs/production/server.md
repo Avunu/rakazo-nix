@@ -86,6 +86,37 @@ The link closes for good once an account exists. These commands run upstream's C
 transient unit with the API's user, settings, secrets and sandbox, so they need `sudo`.
 `bootstrap-owner` reads the password from stdin, so it is in no command line.
 
+## Single sign-on
+
+`services.rakazo.server.oidc` signs users in through an OpenID Connect provider, such as authentik,
+Keycloak or Entra ID:
+
+```nix
+services.rakazo.server = {
+  publicUrl = "https://rakazo.example.com";
+  oidc = {
+    issuer = "https://auth.example.com/application/o/rakazo/";
+    clientId = "rakazo";
+    clientSecretFile = "/run/secrets/rakazo-oidc";
+    name = "Example"; # on the sign-in button
+  };
+};
+```
+
+- **At the provider,** register `https://rakazo.example.com/api/auth/callback/oidc` as the redirect
+  URI. `issuer` must equal the one in the provider's discovery document, trailing slash included.
+- **Who gets an account.** `oidc.only` is on by default: there are no passwords, `signups.enable`
+  turns on, and whoever the provider admits gets an account at the first sign-in. So limit who may use
+  the application at the provider. To stop new accounts, set `signups.enable = false`: accounts that
+  exist keep signing in.
+- **Unverified emails.** Some providers, authentik among them, send `email_verified: false` for
+  everyone by default. Sign-in works, but upstream then refuses those users under a
+  `signups.allowlist`, and does not count them as server admins (`RAKAZO_ADMIN_EMAILS`).
+- **Existing password accounts.** Sign-in never joins an account by its email address. With
+  `oidc.only = false`, a user signs in with the password and links the provider in the account
+  settings, which needs a verified email. So choose single sign-on before the first account is made,
+  or link the accounts before you turn passwords off.
+
 ## Upgrades
 
 Each new build runs `rakazo-migrate` before the API and worker start. Both `Requires=` it,
