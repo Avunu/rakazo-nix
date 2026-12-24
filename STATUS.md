@@ -38,6 +38,8 @@ computers.
   API with `incus-computers` and `incus-nspawn`; the `.real` variants use the published image and are
   not checks. `incus-computers.real` passed on 2026-12-16 with the image `image-lock.json` pins: the
   computer got an address by DHCP, became ready, and its screen answered through the API.
+- Bot computers with Nix (`computers.nix.enable`, `pkgs/computer-image.nix`), tested by
+  `incus-computers` on the stand-in image, and on the published one by `incus-computers.realNix`.
 - Carried backport of upstream #8725 (`patches/0003-incus-exec-end-frame.patch`): with Incus newer
   than 7.0.2, no Incus computer started without it.
 - Carried patches: `MCP_PRIVATE_HOSTS` and the Incus home mount (`patches/`), each with unit, VM and

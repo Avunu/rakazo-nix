@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.2.0](https://github.com/Avunu/rakazo-nix/compare/v1.1.0...v1.2.0) (2026-12-24)
+
+
+### Features
+
+* **incus:** bot computers with Nix ([#31](https://github.com/Avunu/rakazo-nix/issues/31)) ([25fdcc5](https://github.com/Avunu/rakazo-nix/commit/25fdcc5e34f819662526ac28ef996da3e1542da6))
+
+
+### Bug Fixes
+
+* **incus:** use the bot computer image 0.26.0-665vp7in597i ([#33](https://github.com/Avunu/rakazo-nix/issues/33)) ([366507a](https://github.com/Avunu/rakazo-nix/commit/366507ae5ac0053b5060697e45fad969266fa6bb))
+
+## [1.1.0](https://github.com/Avunu/rakazo-nix/compare/v1.0.1...v1.1.0) (2026-12-24)
+
+
+### Features
+
+* a public binary cache at cache.avunu.io/rakazo-nix ([#26](https://github.com/Avunu/rakazo-nix/issues/26)) ([9975446](https://github.com/Avunu/rakazo-nix/commit/997544603451d52b3b2c176f2000c5176b551263))
+* **server:** sign-in through an OpenID Connect provider ([#27](https://github.com/Avunu/rakazo-nix/issues/27)) ([3c54090](https://github.com/Avunu/rakazo-nix/commit/3c5409041564852a8b396067a17df5ced44ff4e1))
+
+
+### Bug Fixes
+
+* **deps:** bump the github-actions group with 5 updates ([#25](https://github.com/Avunu/rakazo-nix/issues/25)) ([499f01f](https://github.com/Avunu/rakazo-nix/commit/499f01f1feb01658a9f7c7e6e9bef068e1d233ed))
+
 ## [1.0.1](https://github.com/Avunu/rakazo-nix/compare/v1.0.0...v1.0.1) (2026-12-22)
 
 

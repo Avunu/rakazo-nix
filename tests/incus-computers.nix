@@ -8,6 +8,9 @@
 # The computer image is a stand-in in `nix flake check`, so no multi-GB image is fetched. The
 # same scenario with the published image, fetched by the digest the lock records:
 #   nix build .#checks.<system>.incus-computers.real
+#
+# The stand-in carries Nix as computers.nix.enable's image does (pkgs/computer-image.nix), and a
+# bot uses it (support/incus-nix.py). The same on the published image: `.realNix`.
 {
   lib,
   pkgs,
@@ -15,6 +18,7 @@
   nixosModules,
   imageLock,
   server,
+  computer-image,
 }:
 let
   helpers = import ./support/incus-vm.nix {
@@ -23,6 +27,7 @@ let
       pkgs
       server
       imageLock
+      computer-image
       ;
   };
 
@@ -34,6 +39,7 @@ let
       memory,
       timeout,
       screen,
+      nix ? false,
     }:
     testers.runNixOSTest {
       name = "rakazo-incus-computers-${name}";
@@ -77,13 +83,19 @@ let
         def sh(cmd, timeout=900):
             return machine.succeed(cmd, timeout=timeout)
         ${builtins.readFile ./support/incus-scenario.py}
+        ${lib.optionalString nix ''
+          NIX_CACHE = "${helpers.nixCache}"
+          POSTGRES = "${pkgs.postgresql}"
+          ${builtins.readFile ./support/incus-nix.py}
+        ''}
       '';
     };
 in
 (mk {
   name = "standin";
-  image = helpers.standin;
-  note = "computer image: a stand-in (bash, python3, curl; answers on 6080 and 6100)";
+  image = helpers.withNix helpers.standin;
+  nix = true;
+  note = "computer image: a stand-in (bash, python3, curl; answers on 6080 and 6100) with Nix";
   memory = "512m";
   timeout = 3600;
   screen = false;
@@ -93,6 +105,16 @@ in
     name = "real";
     image = helpers.real;
     note = "computer image: the published one, fetched by digest ${imageLock.images.computer.digest}";
+    memory = "3g";
+    timeout = 7200;
+    screen = true;
+  };
+  # What computers.nix.enable runs: the published image with Nix, built here.
+  realNix = mk {
+    name = "real-nix";
+    image = helpers.withNix helpers.real;
+    nix = true;
+    note = "computer image: the published one with Nix";
     memory = "3g";
     timeout = 7200;
     screen = true;

@@ -177,14 +177,23 @@ with subtest("nothing of the host's has changed"):
     host.succeed("! ls /nix/store/mine")
 
 with subtest("the dataset's quota is a wall, and the container lives through it"):
+    # Brought close first: filling all 8G takes a slow disk longer than `attempt` waits.
+    host.succeed("zpool sync tank")
+    used = int(host.succeed(f"zfs get -Hp -o value used {DATASET}"))
+    quota = used + (1 << 29)
+    host.succeed(f"zfs set quota={quota} {DATASET}")
     code, out = attempt(
         f"zfs create -o mountpoint=legacy {DATASET}/fill && mkdir -p /run/fill"
-        f" && mount -i -t zfs {DATASET}/fill /run/fill && head -c 12G /dev/urandom > /run/fill/f"
+        f" && mount -i -t zfs {DATASET}/fill /run/fill && head -c 2G /dev/urandom > /run/fill/f"
     )
-    note(out[-300:])
-    assert code != 0 and "quota" in out.lower(), out
-    assert int(host.succeed(f"zfs get -Hp -o value used {DATASET}")) <= 8.5 * (1 << 30)
+    note(f"{code} {out[-300:]}")
+    assert code != 0 and "quota" in out.lower(), (code, out)
+    host.succeed("zpool sync tank")
+    assert int(host.succeed(f"zfs get -Hp -o value used {DATASET}")) <= quota + (
+        1 << 29
+    )
     sh(f"umount /run/fill; zfs destroy {DATASET}/fill")
+    host.succeed(f"zfs set quota=8G {DATASET}")
 
 
 # The session, where a restart of the container does not take it.

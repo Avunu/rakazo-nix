@@ -3,7 +3,7 @@ title: Repository layout
 description: Where each part of rakazo-nix lives, how the flake discovers it, and what CI runs.
 order: 6
 tags: [reference, contributing]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 `flake.nix` names only the inputs. The outputs are in `lib/flake.nix`, which finds things by directory, so adding one means adding a file.
@@ -44,4 +44,5 @@ Commits are [conventional commits](https://www.conventionalcommits.org/) as `com
 | `docs.yml` | builds these pages as the documentation site will |
 | `dependabot-auto-merge.yml` | merges Dependabot's nix and hook bumps once the checks pass |
 | `upstream-update.yml` | opens a pull request when upstream Rakazo releases |
+| `computer-image.yml` | publishes the [bot computer image with Nix](releases.md#the-bot-computer-image-with-nix) when its definition changes |
 | `release.yml` | see [Releases](releases.md) |
