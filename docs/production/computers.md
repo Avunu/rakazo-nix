@@ -4,7 +4,7 @@ description: Run each bot computer as an unprivileged Incus container.
 nav_title: Computers
 order: 15
 tags: [production, incus]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 `services.rakazo.server.computers.provider = "incus"` runs each bot's computer as an unprivileged
@@ -64,6 +64,49 @@ copied. This needs:
 Incus refuses the disk device's `shift` option in a project that restricts disk paths, so the
 patch maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` instead.
 
+## Nix in the computers
+
+```nix
+{
+  services.rakazo.server = {
+    computers.provider = "incus";
+    computers.nix.enable = true;
+    computer.memory = "6g"; # the default is far too little for a dev shell
+  };
+}
+```
+
+Every bot's computer then starts from the image rakazo-nix publishes,
+`ghcr.io/avunu/rakazo-nix/computer`: the pinned computer image with Nix, direnv (with nix-direnv)
+and devenv added (`pkgs/computer-image.nix`). Rakazo uses one image for all bots, so this is for
+every bot on the instance. What the image sets up:
+
+- The image's user owns `/nix`, so Nix runs without a daemon or root. The tools are last on
+  `PATH`, after Debian's own.
+- `/etc/nix/nix.conf` turns flakes on and trusts the public caches of odoo-nix, frappe-nix,
+  nix-devops, rakazo-nix and devenv. A computer reads them and can push to none.
+- `sandbox = false`, because Rakazo starts computers with `security.nesting = false`. A build that
+  no cache holds therefore sees the network and the rest of the computer. A package whose tests
+  expect no network can fail here and build elsewhere, so keep what a project's shell needs in a
+  cache.
+
+A shell command that a bot runs is not interactive, so direnv's hook does nothing: use
+`nix develop -c <command>` or `direnv exec . <command>`.
+
+`/nix` goes with the computer when it sleeps, and only the home stays. The next computer has the
+image's own store and downloads a project's shell again. Links from the home into the old store
+(`result`, `.direnv`) dangle until the shell is opened again; nix-direnv notices and renews its
+own. Do not `nix profile install`: the profile would be such a link.
+
+Opening the dev shell of an Odoo addons repository (edi-addons) for the first time downloaded
+2.9 GB, left 12 GB in `/nix`, and used up to 2.9 GB of memory besides the page cache. With the
+shell's paths already there it opened in 5 seconds. NixOS VM tests cannot run in a computer: it
+has no KVM.
+
+The option is refused while `image-lock.json` names no image with Nix for the pinned release
+([Releases](../reference/releases.md#the-bot-computer-image-with-nix)). To use a build of your own,
+push `nix build .#computer-image.published` to a registry and name it in `computers.incus.image`.
+
 ## Host requirements
 
 On a plain NixOS host the module covers them (NixOS's Incus module loads the kernel modules and
@@ -122,7 +165,7 @@ next computer. `tests/incus-computers.nix` shows that with a 100 MiB file and a 
 | Check | What it proves |
 | --- | --- |
 | `incus-eval` | The module's values: environment, credentials, ACL ranges, project restrictions, uid and subuid, firewall ports, `boot.isContainer`, and the refusals |
-| `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed) |
+| `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed). The image carries Nix as `computers.nix.enable`'s does: a bot installs PostgreSQL from a binary cache, builds a derivation and runs the database, and the next computer starts from the image's own store |
 | `incus-nspawn` | The same scenario with the stack and its Incus inside a systemd-nspawn container configured as above |
 
 Both run with a stand-in computer image in `nix flake check`, so nothing multi-GB is fetched.
@@ -130,5 +173,6 @@ The same scenarios with the published image, fetched by the digest in `image-loc
 
 ```sh
 nix build .#checks.x86_64-linux.incus-computers.real --max-jobs 2
+nix build .#checks.x86_64-linux.incus-computers.realNix --max-jobs 2 # with Nix added
 nix build .#checks.x86_64-linux.incus-nspawn.real --max-jobs 2
 ```
