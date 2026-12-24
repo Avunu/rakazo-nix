@@ -378,19 +378,21 @@ true
 
 
 
-The bot computer image, which Incus pulls from its https registry for the first
-computer\. Defaults to the release the server is pinned to, by digest: the image and the
-server must come from the same release\.
+A bot computer image that Incus pulls from its https registry, instead of the NixOS
+computer this flake builds\. It must come from the same Rakazo release as the server\.
 
 
 
 *Type:*
-string
+null or string
 
 
 
 *Default:*
-the pinned computer image of ` image-lock.json `, by digest
+
+```nix
+null
+```
 
 
 
@@ -398,6 +400,36 @@ the pinned computer image of ` image-lock.json `, by digest
 
 ```nix
 "ghcr.io/example/rakazo/computer:v1"
+```
+
+
+
+## services\.rakazo\.server\.computers\.incus\.modules
+
+
+
+NixOS modules added to every bot’s computer (` pkgs/computer/module.nix `)\. This host then
+builds the image itself\. A bot can also get a tool on its own, with ` nix shell `\.
+
+
+
+*Type:*
+list of module
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[ ({ pkgs, ... }: { environment.systemPackages = [ pkgs.go ]; }) ]
 ```
 
 
@@ -641,31 +673,6 @@ integer between 131072 and 2147483647 (both inclusive)
 
 ```nix
 1048576
-```
-
-
-
-## services\.rakazo\.server\.computers\.nix\.enable
-
-
-
-Nix, direnv and devenv in every bot’s computer, with flakes on and Avunu’s public binary
-caches trusted\. Computers then start from the image rakazo-nix publishes, which is the
-pinned computer image with these added, unless ` computers.incus.image ` names another\.
-Needs ` computers.provider = "incus" `\. Raise ` computer.memory ` too: a dev shell needs more
-than the default (docs/production/computers\.md)\.
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
 ```
 
 

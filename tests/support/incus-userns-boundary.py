@@ -213,7 +213,8 @@ def restarted():
             )
         )
         raise
-    stack.wait_for_unit("docker-registry.service", timeout=300)
+    for _ in IMAGES:
+        stack.wait_for_unit("docker-registry.service", timeout=300)
 
 
 def works_again(why):

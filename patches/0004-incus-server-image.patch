@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nixos-rakazo <nixos-rakazo@example.com>
+Date: Thu, 24 Dec 2026 14:46:18 -0500
+Subject: [PATCH] feat(incus): start computers from an image on the Incus
+ server
+
+INCUS_SANDBOX_COMPUTER_IMAGE names an OCI image in a registry, which Incus pulls.
+An operator who builds the computer as an Incus image (a system container, whose
+own init starts the desktop) had no way to use it.
+
+incus-image://<alias> names such an image, already in the computers' project on the
+server. The instance is created from it with the same limits and isolation, and
+without the oci.* keys, which Incus refuses for one. Its init has to start
+/usr/local/bin/rakazo-computer as uid 1000 without new privileges, which those keys
+do for an OCI image. Other values behave as before.
+---
+ .env.example                                  |  2 +
+ .../providers/computer/incus/incus-sandbox.ts | 27 +++++++++---
+ .../computer/incus/incus-server-image.test.ts | 44 +++++++++++++++++++
+ 3 files changed, 68 insertions(+), 5 deletions(-)
+ create mode 100644 packages/adapters/src/providers/computer/incus/incus-server-image.test.ts
+
+diff --git a/.env.example b/.env.example
+index 3eaf875..3f981bc 100644
+--- a/.env.example
++++ b/.env.example
+@@ -249,6 +249,8 @@ INCUS_SANDBOX_SERVER_CERT=
+ # Optional; default is the default project.
+ INCUS_SANDBOX_PROJECT=
+ # Optional; defaults to ghcr.io/elie222/rakazo/computer:edge. Pin a release tag or digest.
++# incus-image://<alias> is a system container image already in the project on the Incus server. Its
++# init must start /usr/local/bin/rakazo-computer as uid 1000 (gid 1000), without new privileges.
+ INCUS_SANDBOX_COMPUTER_IMAGE=
+ # Optional per-computer limits in Incus units; defaults 2, 2GiB and 2048.
+ INCUS_SANDBOX_CPU_LIMIT=
+diff --git a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
+index b112365..dc97c9a 100644
+--- a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
++++ b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
+@@ -54,6 +54,8 @@ const IMAGE_USER = 1000;
+ // escalation, as Docker and Kubernetes computers start, which a restricted project cannot set on
+ // the container itself.
+ const IMAGE_COMMAND = "/usr/bin/env -u LD_PRELOAD /usr/local/bin/rakazo-computer";
++// Marks a computer image that is on the Incus server, in the computers' project, by its alias.
++const SERVER_IMAGE_PREFIX = "incus-image://";
+ // Names the bot that owns an instance. An instance carrying another bot's value is never
+ // reused or replaced.
+ const BOT_ID_KEY = "user.rakazo-bot-id";
+@@ -352,13 +354,16 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+   private instanceSpec(name: string, botId: string, homePath: string) {
+     const mount = this.homeMount ? this.homeMountSpec(homePath) : undefined;
+     const environment = { ...COMPUTER_CACHE_ENV, VNC_RESOLUTION: "1280x800" };
++    const serverImage = serverImageAlias(this.computerImage);
+     return {
+       name,
+       type: "container",
+       // Deleted when it stops, like a Kubernetes pod; the saved workspace is the persistence.
+       ephemeral: true,
+       start: true,
+-      source: { type: "image", protocol: "oci", ...ociImageSource(this.computerImage) },
++      source: serverImage
++        ? { type: "image", alias: serverImage }
++        : { type: "image", protocol: "oci", ...ociImageSource(this.computerImage) },
+       config: {
+         [BOT_ID_KEY]: botId,
+         "limits.cpu": this.cpuLimit,
+@@ -371,10 +376,15 @@ export class IncusSandboxProvider extends ImageComputerSandbox {
+         "security.idmap.isolated": "true",
+         // Enforced like the Docker computer's `User`, instead of trusting the image's
+         // `USER`: a custom image without one would start its command as the container's
+-        // root.
+-        "oci.uid": String(IMAGE_USER),
+-        "oci.gid": String(IMAGE_USER),
+-        "oci.entrypoint": `setpriv --no-new-privs -- ${IMAGE_COMMAND}`,
++        // root. An image on the server is a whole system, whose init starts the desktop; Incus
++        // refuses these keys for it.
++        ...(serverImage
++          ? {}
++          : {
++              "oci.uid": String(IMAGE_USER),
++              "oci.gid": String(IMAGE_USER),
++              "oci.entrypoint": `setpriv --no-new-privs -- ${IMAGE_COMMAND}`,
++            }),
+         ...Object.fromEntries(
+           Object.entries(environment).map(([key, value]) => [`environment.${key}`, value]),
+         ),
+@@ -830,6 +840,13 @@ export function incusTlsOptions(
+   };
+ }
+ 
++/** The alias in `incus-image://<alias>`, an image already on the Incus server; else undefined. */
++export function serverImageAlias(image: string): string | undefined {
++  return image.startsWith(SERVER_IMAGE_PREFIX)
++    ? image.slice(SERVER_IMAGE_PREFIX.length)
++    : undefined;
++}
++
+ /** Splits a registry image reference into the OCI server and image name Incus expects. */
+ export function ociImageSource(image: string): { server: string; alias: string } {
+   const slash = image.indexOf("/");
+diff --git a/packages/adapters/src/providers/computer/incus/incus-server-image.test.ts b/packages/adapters/src/providers/computer/incus/incus-server-image.test.ts
+new file mode 100644
+index 0000000..f69dfb5
+--- /dev/null
++++ b/packages/adapters/src/providers/computer/incus/incus-server-image.test.ts
+@@ -0,0 +1,44 @@
++import type { AdapterContext } from "@rakazo/adapter-kit";
++import { describe, expect, it } from "vitest";
++import { serverImageAlias } from "./incus-sandbox.js";
++import { FakeIncus, providerFor } from "./incus-sandbox.test-support.js";
++
++const context: AdapterContext = {
++  operationId: "operation",
++  traceId: "trace",
++  spaceId: "space",
++  userId: "user",
++  signal: new AbortController().signal,
++};
++
++async function created(computerImage: string) {
++  const fake = new FakeIncus();
++  await providerFor(fake, { computerImage }).provision(
++    { botId: "bot-a", homePath: "/unused" },
++    context,
++  );
++  return fake.requests.find(
++    (entry) => entry.method === "POST" && entry.path.startsWith("/1.0/instances?"),
++  )?.body as { source: unknown; config: Record<string, string> };
++}
++
++describe("an image on the Incus server", () => {
++  it("starts a system container from it, with the same isolation and no OCI settings", async () => {
++    const body = await created("incus-image://nixos-abc");
++    expect(body.source).toEqual({ type: "image", alias: "nixos-abc" });
++    expect(Object.keys(body.config).filter((key) => key.startsWith("oci."))).toEqual([]);
++    expect(body.config).toMatchObject({
++      "user.rakazo-bot-id": "bot-a",
++      "security.privileged": "false",
++      "security.nesting": "false",
++      "security.idmap.isolated": "true",
++    });
++  });
++
++  it("leaves registry images as they were", async () => {
++    const body = await created("registry.example.test/rakazo/computer:v1");
++    expect(body.source).toMatchObject({ protocol: "oci" });
++    expect(body.config["oci.uid"]).toBe("1000");
++    expect(serverImageAlias("registry.example.test/rakazo/computer:v1")).toBeUndefined();
++  });
++});
+-- 
+2.56.1
+

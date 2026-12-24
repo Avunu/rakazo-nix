@@ -24,13 +24,6 @@ if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
   exit 0
 fi
 
-# The bot computer image with Nix is built on upstream's, so a new release needs a new one. It
-# is pushed first and the lock names its digest in this same commit; until the pull request
-# merges, nothing uses it. Before the first one is published (computer-image.yml), skip it.
-if jq -e '.images["computer-nix"]' image-lock.json >/dev/null; then
-  nix run .#computer-image-publish
-fi
-
 title="fix(deps): move the upstream pin to Rakazo $name"
 git switch -c "$branch"
 git add -A

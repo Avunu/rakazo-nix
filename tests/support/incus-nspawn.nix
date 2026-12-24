@@ -10,8 +10,7 @@
 # delegated to it that Incus drives, as docs/production/computers.md says; what the host does
 # for it is container-delegate.py. Then the attempts to get out of it.
 #
-# Built only when asked: the stand-in image keeps `nix flake check` offline, as in
-# tests/incus-computers.nix; `.real` uses the published image.
+# As in tests/incus-computers.nix, `.upstream` uses upstream's published image.
 {
   lib,
   pkgs,
@@ -39,11 +38,10 @@ let
   mk =
     {
       name,
+      # A docker archive to pull from a registry, or null for the module's own.
       image,
       note,
-      memory,
       timeout,
-      screen,
     }:
     testers.runNixOSTest {
       name = "rakazo-incus-${if userns then "userns" else "nspawn"}-${name}";
@@ -60,10 +58,10 @@ let
               useNixStoreImage = true;
               writableStore = false;
               additionalPaths = [
-                image
                 helpers.exec
                 pkgs.nodejs_24
-              ];
+              ]
+              ++ lib.optional (image != null) image;
               emptyDiskImages = [ 20480 ];
             };
             boot.supportedFilesystems = [ "zfs" ];
@@ -181,20 +179,24 @@ let
                 imports = [
                   nixosModules.server
                   ./test-secrets.nix
-                  helpers.node.registry
-                ];
+                ]
+                ++ lib.optional (image != null) helpers.node.registry;
                 system.stateVersion = "26.11";
                 networking.hostId = "01234567";
                 services.rakazo.server = {
                   enable = true;
                   computers = {
                     provider = "incus";
-                    incus.image = helpers.ref;
+                    incus.image = lib.mkIf (image != null) helpers.ref;
                   };
-                  computer.memory = memory;
+                  computer.memory = "3g";
                   signups.enable = true; # the scenario signs up through the API
                 };
-                environment.systemPackages = [ pkgs.python3 ] ++ lib.optional userns pkgs.zfs;
+                environment.systemPackages = [
+                  pkgs.curl
+                  pkgs.python3
+                ]
+                ++ lib.optional userns pkgs.zfs;
               };
           };
           systemd.services."container@rakazo".serviceConfig.MemoryMax = "10G";
@@ -205,12 +207,11 @@ let
       globalTimeout = timeout;
       testScript = ''
         REF = "${helpers.ref}"
-        IMAGE = "${image}"
+        IMAGES = ${builtins.toJSON (lib.optional (image != null) "${image}")}
         NODE = "${pkgs.nodejs_24}/bin/node"
         EXEC = "${helpers.exec}/apps/api/dist/incus-exec.js"
         WORLD = ${builtins.toJSON (lib.attrNames helpers.world)}
         IMAGE_NOTE = "${note}"
-        SCREEN_API = ${if screen then "True" else "False"}
 
 
         def inside(cmd):
@@ -267,20 +268,16 @@ let
     };
 in
 (mk {
-  name = "standin";
-  image = helpers.standin;
-  note = "computer image: a stand-in (bash, python3, curl; answers on 6080 and 6100)";
-  memory = "512m";
+  name = "nixos";
+  image = null;
+  note = "computer: this flake's NixOS system";
   timeout = 3600;
-  screen = false;
 })
 // {
-  real = mk {
-    name = "real";
+  upstream = mk {
+    name = "upstream";
     image = helpers.real;
     note = "computer image: the published one, fetched by digest ${imageLock.images.computer.digest}";
-    memory = "3g";
     timeout = 7200;
-    screen = true;
   };
 }

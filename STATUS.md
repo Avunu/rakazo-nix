@@ -35,14 +35,12 @@ computers.
   `upstream-update` and `release` workflows; release-please from `1.0.0`; Dependabot without the
   upstream input; `rakazo-nix policy` on nix-devops's standards-core.
 - Bot computers on Incus (`modules/incus.nix`: restricted project, ACL, home mount), tested through the
-  API with `incus-computers` and `incus-nspawn`; the `.real` variants use the published image and are
-  not checks. `incus-computers.real` passed on 2026-12-16 with the image `image-lock.json` pins: the
-  computer got an address by DHCP, became ready, and its screen answered through the API.
-- Bot computers with Nix (`computers.nix.enable`, `pkgs/computer-image.nix`), tested by
-  `incus-computers` on the stand-in image, and on the published one by `incus-computers.realNix`.
+  API with `incus-computers`, `incus-nspawn` and `incus-userns`. The computer is a NixOS system
+  (`pkgs/computer`), imported from the store; `computer-boot` tests it alone. The `.upstream` variants
+  use Rakazo's published image and are not checks.
 - Carried backport of upstream #8725 (`patches/0003-incus-exec-end-frame.patch`): with Incus newer
   than 7.0.2, no Incus computer started without it.
-- Carried patches: `MCP_PRIVATE_HOSTS` and the Incus home mount (`patches/`), each with unit, VM and
+- Carried patches: `MCP_PRIVATE_HOSTS`, the Incus home mount and images on the Incus server (`patches/`), each with unit, VM and
   upstream-suite tests (`patches-*`). `connectors.privateHosts` sets the first.
 - Desktop: the desktop app and command-line client (`pins/desktop.json`), and the Beeper connector
   published on a tailnet by `connectors.beeper.tailscale`.

@@ -16,12 +16,13 @@
   config,
   lib,
   pkgs,
+  rakazoNix,
   ...
 }:
 let
   inherit (lib) mkOption types;
   server = import ../lib/server.nix { inherit config lib pkgs; };
-  inherit (server) cfg dataDir computerImage;
+  inherit (server) cfg dataDir;
   inc = cfg.computers.incus;
   active = cfg.enable && cfg.computers.provider == "incus";
 
@@ -152,6 +153,17 @@ let
     ];
   };
 
+  # The computer: this flake's NixOS system, imported into Incus from the store, unless `image`
+  # names one in a registry.
+  ownImage = inc.image == null;
+  computer =
+    let
+      base = rakazoNix.self.packages.${pkgs.stdenv.hostPlatform.system}.computer;
+    in
+    if inc.modules == [ ] then base else base.withModules inc.modules;
+  # Marks what the setup imported, so it can tell an older one from an operator's own.
+  imageMark = "user.rakazo-nix";
+
   imageRegistry =
     let
       parts = lib.splitString "/" inc.image;
@@ -173,7 +185,10 @@ let
       # What is left from before a boot is swept (setup, below), so Incus is not to start it
       # again meanwhile.
       "boot.autostart" = "false";
-    };
+    }
+    // lib.optionalAttrs ownImage (
+      lib.mapAttrs' (name: lib.nameValuePair "environment.${name}") computer.environment
+    );
     devices = {
       root = {
         type = "disk";
@@ -209,6 +224,7 @@ let
       pkgs.openssl
       pkgs.coreutils
       pkgs.gnugrep
+      pkgs.jq
       pkgs.util-linux
     ];
     text = ''
@@ -255,6 +271,24 @@ let
       incus project edit ${q incusProject} <${projectFile}
       incus profile edit default --project ${q incusProject} <${profileFile}
 
+      ${lib.optionalString ownImage ''
+        # The computer's image, under an alias that names its content, and none of the earlier
+        # ones. A computer that runs from one keeps running; its files are its own.
+        images() {
+          incus image list --project ${q incusProject} --format json </dev/null \
+            | jq -r --arg alias ${q computer.alias} '.[]
+              | select(.properties[${builtins.toJSON imageMark}] != null)
+              | select(any(.aliases[]?; .name == $alias) | not) | .fingerprint'
+        }
+        if ! incus image info --project ${q incusProject} ${q "local:${computer.alias}"} >/dev/null 2>&1; then
+          incus image import ${computer}/metadata.tar.xz ${computer}/rootfs.squashfs \
+            --project ${q incusProject} --alias ${q computer.alias} ${q "${imageMark}=1"} </dev/null
+        fi
+        for old in $(images); do
+          incus image delete --project ${q incusProject} "$old" </dev/null
+        done
+      ''}
+
       # The provider's certificate and key: made once, kept outside the store, trusted for this
       # project only.
       install -d -m 0700 ${stateDir}
@@ -280,16 +314,30 @@ let
   };
 in
 {
+  options.services.rakazo.server.computers.nix.enable = mkOption {
+    type = types.nullOr types.bool;
+    default = null;
+    visible = false;
+    description = "Does nothing: every computer on Incus has Nix.";
+  };
+
   options.services.rakazo.server.computers.incus = {
     image = mkOption {
-      type = types.str;
-      default = "${computerImage.name}@${computerImage.digest}";
-      defaultText = lib.literalMD "the pinned computer image of `image-lock.json`, by digest";
+      type = types.nullOr types.str;
+      default = null;
       example = "ghcr.io/example/rakazo/computer:v1";
       description = ''
-        The bot computer image, which Incus pulls from its https registry for the first
-        computer. Defaults to the release the server is pinned to, by digest: the image and the
-        server must come from the same release.
+        A bot computer image that Incus pulls from its https registry, instead of the NixOS
+        computer this flake builds. It must come from the same Rakazo release as the server.
+      '';
+    };
+    modules = mkOption {
+      type = types.listOf types.deferredModule;
+      default = [ ];
+      example = lib.literalExpression "[ ({ pkgs, ... }: { environment.systemPackages = [ pkgs.go ]; }) ]";
+      description = ''
+        NixOS modules added to every bot's computer (`pkgs/computer/module.nix`). This host then
+        builds the image itself. A bot can also get a tool on its own, with `nix shell`.
       '';
     };
     address = mkOption {
@@ -429,13 +477,21 @@ in
   config = lib.mkIf active (
     lib.mkMerge [
       {
+        warnings = lib.optional (cfg.computers.nix.enable != null) ''
+          services.rakazo.server.computers.nix.enable does nothing and can go: every computer on
+          Incus is a NixOS system now, with Nix, direnv and devenv.
+        '';
         assertions = [
           {
-            assertion = lib.hasInfix "/" inc.image;
+            assertion = ownImage || lib.hasInfix "/" inc.image;
             message = ''
               services.rakazo.server.computers.incus.image must name a registry, such as
               ghcr.io/example/computer@sha256:...: Incus pulls it over https.
             '';
+          }
+          {
+            assertion = ownImage || inc.modules == [ ];
+            message = "services.rakazo.server.computers.incus.modules is for the NixOS computer, not for an image from a registry (incus.image).";
           }
           {
             assertion = cfg.computer.memory != null && cfg.computer.pidsLimit != null;
@@ -469,7 +525,8 @@ in
           "features.profiles" = "true";
           restricted = "true";
           "restricted.networks.access" = bridgeName;
-          "restricted.images.servers" = imageRegistry;
+          # Checked only when a computer is made from a registry's image.
+          "restricted.images.servers" = if ownImage then "none.invalid" else imageRegistry;
           "limits.containers" = lib.mkDefault 8;
         }
         // lib.optionalAttrs inc.homeMount {
@@ -562,7 +619,7 @@ in
         services.rakazo.server.settings = {
           INCUS_SANDBOX_URL = "https://${inc.address}";
           INCUS_SANDBOX_PROJECT = incusProject;
-          INCUS_SANDBOX_COMPUTER_IMAGE = inc.image;
+          INCUS_SANDBOX_COMPUTER_IMAGE = if ownImage then "incus-image://${computer.alias}" else inc.image;
           # A null cpus is no CPU cap, which upstream spells "none", as it did before.
           INCUS_SANDBOX_CPU_LIMIT = if cfg.computer.cpus == null then "none" else toString cfg.computer.cpus;
         }

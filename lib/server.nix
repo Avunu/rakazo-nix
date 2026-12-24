@@ -14,8 +14,6 @@ let
   # hash of the tarball. rakazo-update writes it; review it together with flake.lock.
   imageLock = lib.importJSON ../image-lock.json;
   computerImage = imageLock.images.computer;
-  # The same image with Nix, as this repository publishes it, or null.
-  nixComputerImage = import ./nix-computer-image.nix imageLock;
 
   # Upstream reads "none" as no cap, which is what a null memory or pidsLimit means.
   orNone = value: if value == null then "none" else toString value;
@@ -61,7 +59,6 @@ in
     cfg
     imageLock
     computerImage
-    nixComputerImage
     manifest
     supervisorPort
     startTimeout
