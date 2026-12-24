@@ -33,6 +33,25 @@ let
 
   default = eval { };
   nspawn = eval { boot.isContainer = true; };
+  userns = eval {
+    boot.isContainer = true;
+    services.rakazo.server.computers.incus = {
+      userNamespace.enable = true;
+      storage = {
+        driver = "zfs";
+        dataset = "tank/rakazo";
+      };
+    };
+  };
+  # /dev/zfs in a container that is the host's root, and a pool with nowhere to be.
+  bareZfs = eval {
+    boot.isContainer = true;
+    services.rakazo.server.computers.incus.storage = {
+      driver = "zfs";
+      dataset = "tank/rakazo";
+    };
+  };
+  noDataset = eval { services.rakazo.server.computers.incus.storage.driver = "zfs"; };
   noMount = eval { services.rakazo.server.computers.incus.homeMount = false; };
   sized = eval {
     services.rakazo.server.computer = {
@@ -146,6 +165,34 @@ assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-api
 assert lib.elem "rakazo-incus-setup.service" default.systemd.services.rakazo-worker.requires;
 assert !(default.systemd.services ? incus-nesting-mounts);
 assert nspawn.systemd.services ? incus-nesting-mounts;
+# In a user namespace, on a dataset of its own: ids the namespace has, and the pool and Incus's
+# state on the dataset, before Incus.
+assert lib.assertMsg (failed userns == [ ])
+  "userns: ${builtins.toJSON (map (a: a.message) (failed userns))}";
+assert
+  (lib.head userns.virtualisation.incus.preseed.storage_pools) == {
+    name = "default";
+    driver = "zfs";
+    config.source = "tank/rakazo/pool";
+  };
+assert
+  userns.users.users.root.subUidRanges == [
+    {
+      startUid = 65536;
+      count = 1048576 - 65536;
+    }
+    {
+      startUid = 1000;
+      count = 1;
+    }
+  ];
+assert lib.elem "incus.service" userns.systemd.services.rakazo-incus-storage.before;
+assert lib.elem "incus.socket" userns.systemd.services.rakazo-incus-storage.requiredBy;
+assert lib.hasInfix "/sys/kernel/cgroup/delegate"
+  userns.systemd.services.incus-nesting-mounts.script;
+assert !(default.systemd.services ? rakazo-incus-storage);
+assert lib.any (a: lib.hasInfix "in a container needs" a.message) (failed bareZfs);
+assert lib.any (a: lib.hasInfix "needs storage.dataset" a.message) (failed noDataset);
 # Other providers see none of this.
 assert !(docker.systemd.services ? rakazo-incus-setup);
 assert !docker.virtualisation.incus.enable;
@@ -153,6 +200,6 @@ assert !docker.virtualisation.incus.enable;
 assert lib.any (a: lib.hasInfix "computer.memory" a.message) (failed unlimited);
 assert lib.any (a: lib.hasInfix "must name a registry" a.message) (failed badImage);
 runCommand "rakazo-incus-eval" { } ''
-  echo ${drv default} ${drv nspawn} ${drv sized}
+  echo ${drv default} ${drv nspawn} ${drv sized} ${drv userns}
   touch $out
 ''

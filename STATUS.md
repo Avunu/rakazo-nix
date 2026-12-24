@@ -87,6 +87,8 @@ computers.
 - Incus home mounts map every computer's uid 1000 onto the host's `rakazo` user, which runs the
   API, so `security.idmap.isolated` does not cover the bot's main uid. A dedicated uid for the
   homes (group or ACL access for the API), or idmapped mounts, would change that design.
+- With `computers.incus.storage.driver = "zfs"` in a user namespace (`incus-userns`), each computer
+  has a disk limit. It has not run on a real host, nor with the published image.
 - No disk quota on the homes directory or the `dir` pool: a bot can fill the filesystem that holds
   PostgreSQL. Options: an assertion, a size-limited mount, or XFS project quotas.
 - A network-level ACL on the bridge would keep a client holding the provider certificate from

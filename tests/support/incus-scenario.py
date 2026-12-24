@@ -200,6 +200,30 @@ with subtest(
         or "NoNewPrivs:" in ran["output"]
     )
 
+with subtest("the computer's memory and process limits hold"):
+    config = first["expanded_config"]
+    note({k: v for k, v in config.items() if k.startswith("limits.")})
+    assert config["limits.memory"] and config["limits.processes"], config
+    pid = first["state"]["pid"]
+    cgroup = sh(f"sed 's/^0:://' /proc/{pid}/cgroup").strip()
+    # The limits are on the instance's cgroup, which holds its init's.
+    found = sh(
+        f"d=/sys/fs/cgroup{cgroup}; while [ $d != /sys/fs/cgroup ]; do"
+        " cat $d/memory.max $d/pids.max | tr '\\n' ' '; echo; d=$(dirname $d); done"
+    )
+    note(found)
+    assert any(
+        line.split()[0] != "max" and line.split()[1] == config["limits.processes"]
+        for line in found.splitlines()
+    ), found
+    greedy = bot_sh(
+        first_name,
+        owner,
+        "python3 -c 'x = bytearray(12 << 30); print(len(x))'; echo rc=$?",
+    )
+    note(greedy)
+    assert "rc=0" not in greedy["output"], greedy
+
 with subtest("the screen port answers from the host, and from nowhere else"):
     address = next(
         a["address"]

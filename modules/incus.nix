@@ -7,6 +7,9 @@
 #     restricted project and its profile, and the provider's client certificate;
 #   - what the API and worker read: settings and credentials, through `settings` and `units.*`.
 #
+# In a container whose host gives it a user namespace of its own (`userNamespace`), Incus can
+# also drive ZFS itself, on a dataset delegated to that namespace (`storage`).
+#
 # Host requirements (devices, kernel modules, sysctls, CAP_BPF) are in
 # docs/production/computers.md.
 {
@@ -39,6 +42,27 @@ let
   bridgeAddress = lib.head (lib.splitString "/" inc.bridge.address);
 
   # Incus takes every config value as a string.
+  # storage.driver = "zfs": the pool, and Incus's own state (its database, which names what is
+  # in the pool), are both children of the dataset, so neither outlives the other.
+  onZfs = inc.storage.driver == "zfs";
+  zfs = inc.storage.zfsPackage;
+  poolDataset = "${inc.storage.dataset}/pool";
+  stateDataset = "${inc.storage.dataset}/state";
+
+  # lxcfs clones / and its runtime directory without the mounts below them. In a mount
+  # namespace that a more privileged user namespace set up (every container with one of its
+  # own), the kernel locks those mounts together and refuses that with EINVAL. With them, it
+  # is allowed.
+  lxcfsNested = pkgs.lxcfs.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace src/bindings.c \
+        --replace-fail 'mount("/", root_dir, NULL, MS_BIND, 0)' \
+          'mount("/", root_dir, NULL, MS_BIND | MS_REC, 0)' \
+        --replace-fail 'mount(runtime_path, new_runtime, NULL, MS_BIND, 0)' \
+          'mount(runtime_path, new_runtime, NULL, MS_BIND | MS_REC, 0)'
+    '';
+  });
+
   incusValue = v: if lib.isBool v then lib.boolToString v else toString v;
 
   # Docker-style sizes ("1536m", "2g") as Incus writes them.
@@ -142,12 +166,22 @@ let
   profile = {
     description = "Rakazo bot computers";
     # No /dev/incus: a bot has no use for the host's guest API.
-    config."security.guestapi" = "false";
+    config = {
+      "security.guestapi" = "false";
+    }
+    // lib.optionalAttrs onZfs {
+      # What is left from before a boot is swept (setup, below), so Incus is not to start it
+      # again meanwhile.
+      "boot.autostart" = "false";
+    };
     devices = {
       root = {
         type = "disk";
         path = "/";
         pool = inc.storagePool;
+      }
+      // lib.optionalAttrs (onZfs && inc.storage.computerDiskSize != null) {
+        size = inc.storage.computerDiskSize;
       };
       eth0 = {
         type = "nic";
@@ -175,9 +209,41 @@ let
       pkgs.openssl
       pkgs.coreutils
       pkgs.gnugrep
+      pkgs.util-linux
     ];
     text = ''
       incus admin waitready --timeout=120
+
+      ${lib.optionalString onZfs ''
+        # Once per boot, before the API and the worker start: no computer survives a boot. One
+        # that is still here is from before it, perhaps from before the server ran on another
+        # machine for a while, and Incus may have started it again on a home that another
+        # computer has used since.
+        if [ ! -e /run/rakazo-incus-swept ]; then
+          leftover() { incus list --project ${q incusProject} --format csv --columns n </dev/null; }
+          if incus project show ${q incusProject} >/dev/null 2>&1; then
+            for _ in 1 2 3; do
+              names=$(leftover)
+              [ -n "$names" ] || break
+              for name in $names; do
+                incus delete --force --project ${q incusProject} "$name" </dev/null || true
+                # Incus leaves a computer it could not unmount or that wrote as it went half
+                # deleted, and then refuses to delete it for the files in its mount point.
+                left=/var/lib/incus/storage-pools/${inc.storagePool}/containers/${incusProject}_$name
+                if [ -d "$left" ] && ! mountpoint -q "$left"; then
+                  rm -rf --one-file-system "$left"
+                fi
+              done
+            done
+            names=$(leftover)
+            if [ -n "$names" ]; then
+              echo "computers from before this boot could not be deleted: $names" >&2
+              exit 1
+            fi
+          fi
+          touch /run/rakazo-incus-swept
+        fi
+      ''}
 
       # The network ACL that keeps computers off private, tailnet and host addresses.
       incus network acl show ${q aclName} >/dev/null 2>&1 \
@@ -235,9 +301,75 @@ in
       type = types.str;
       default = "default";
       description = ''
-        The `dir` storage pool for computers' root disks, under /var/lib/incus. Put that on
-        local storage. Never give a nested Incus a ZFS device: it exposes the host's pools.
+        The name of the storage pool for computers' root disks. What it is on is
+        `storage.driver`.
       '';
+    };
+    storage = {
+      driver = mkOption {
+        type = types.enum [
+          "dir"
+          "zfs"
+        ];
+        default = "dir";
+        description = ''
+          What the storage pool is. `dir` keeps computers as directories under /var/lib/incus,
+          on whatever local filesystem that is: every computer is a full copy of the image,
+          with no disk limit. `zfs` gives Incus `storage.dataset` to drive: a computer is a
+          clone of the image, with a disk limit of its own.
+
+          In a container, `zfs` needs `userNamespace` and a dataset the host has delegated to
+          that namespace. Without a user namespace, never give a nested Incus /dev/zfs: it
+          then controls every pool of the host.
+        '';
+      };
+      dataset = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "tank/rakazo";
+        description = ''
+          The ZFS dataset for `driver = "zfs"`, which must exist and be used for nothing
+          else. The module makes two children: `pool`, the storage pool, and `state`,
+          mounted at /var/lib/incus. It holds the image and the root disks of running
+          computers, and nothing that a sleep would not delete: it needs no backup and no
+          replication, and an empty one is filled again. Put a quota on it.
+        '';
+      };
+      computerDiskSize = mkOption {
+        type = types.nullOr types.str;
+        default = "20GiB";
+        description = ''
+          Disk limit of one computer's root disk, with `driver = "zfs"`. `null` is no limit but
+          the dataset's quota. A bot's home is not on it.
+        '';
+      };
+      zfsPackage = mkOption {
+        type = types.package;
+        default = pkgs.zfs;
+        defaultText = lib.literalExpression "pkgs.zfs";
+        description = "The ZFS tools Incus uses. Take the ones that match the host's kernel module.";
+      };
+    };
+    userNamespace = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Whether this system is a container that its host runs in a user namespace of its own
+          (systemd-nspawn's `--private-users`), so that root here is nobody on the host. Then
+          Incus cannot use a cgroup BPF program and does not need `CAP_BPF`, and the host has to
+          mount an unmasked proc and sysfs in this container, which its root may not do itself
+          (docs/production/computers.md).
+        '';
+      };
+      idCount = mkOption {
+        type = types.ints.between 131072 2147483647;
+        default = 1048576;
+        description = ''
+          How many ids the namespace has (the second number of `--private-users`). The
+          computers' ids are taken from 65536 up to it.
+        '';
+      };
     };
     settings = mkOption {
       type = types.submodule {
@@ -251,8 +383,8 @@ in
         options."limits.containers" = mkOption {
           type = types.ints.positive;
           description = ''
-            Most computers the project may hold at once. A `dir` pool has no disk quota per
-            computer, so this and the memory limit are the budget.
+            Most computers the project may hold at once. A `dir` pool has no disk limit per
+            computer, so there this and the memory limit are the budget.
           '';
         };
       };
@@ -312,6 +444,22 @@ in
               upstream's provider falls back to its own limits when they are empty.
             '';
           }
+          {
+            assertion = onZfs -> inc.storage.dataset != null;
+            message = "services.rakazo.server.computers.incus.storage.driver = \"zfs\" needs storage.dataset.";
+          }
+          {
+            assertion = onZfs && config.boot.isContainer -> inc.userNamespace.enable;
+            message = ''
+              services.rakazo.server.computers.incus.storage.driver = "zfs" in a container needs
+              userNamespace.enable: without a user namespace, /dev/zfs in the container controls
+              every pool of the host.
+            '';
+          }
+          {
+            assertion = inc.userNamespace.enable -> config.boot.isContainer;
+            message = "services.rakazo.server.computers.incus.userNamespace is for a container (boot.isContainer).";
+          }
         ];
 
         # The project's keys. The ones that keep computers isolated are set outright, so a
@@ -336,10 +484,13 @@ in
           preseed = {
             config."core.https_address" = inc.address;
             storage_pools = [
-              {
-                name = inc.storagePool;
-                driver = "dir";
-              }
+              (
+                {
+                  name = inc.storagePool;
+                  inherit (inc.storage) driver;
+                }
+                // lib.optionalAttrs onZfs { config.source = poolDataset; }
+              )
             ];
             networks = [
               {
@@ -454,7 +605,7 @@ in
       # In a systemd-nspawn container (a cluster app container): the kernel only lets a user
       # namespace mount proc and sysfs where a fully visible pair already exists, and nspawn
       # masks parts of /proc and mounts /sys read-only. Root keeps an unmasked pair aside.
-      (lib.mkIf config.boot.isContainer {
+      (lib.mkIf (config.boot.isContainer && !inc.userNamespace.enable) {
         systemd.services.incus-nesting-mounts = {
           description = "Unmasked proc and sysfs for Incus instances in this container";
           before = [
@@ -473,6 +624,126 @@ in
             mountpoint -q /run/incus-nesting/proc || mount -t proc proc /run/incus-nesting/proc
             mountpoint -q /run/incus-nesting/sys || mount -t sysfs sysfs /run/incus-nesting/sys
             mount -o remount,rw /run/incus-nesting/sys
+          '';
+        };
+      })
+
+      # In a user namespace: root here may not make those mounts, because the kernel would have
+      # to show it a sysfs it has not been shown. The host mounts them (anywhere in this mount
+      # namespace), after the container has started, so wait for them.
+      (lib.mkIf inc.userNamespace.enable {
+        systemd.services.incus-nesting-mounts = {
+          description = "Wait for the host's unmasked proc and sysfs, for Incus instances in this container";
+          before = [
+            "incus.service"
+            "incus-startup.service"
+          ];
+          requiredBy = [ "incus.service" ];
+          path = [ pkgs.util-linux ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            TimeoutStartSec = 180;
+          };
+          # The kernel's own test, from a namespace nested as an instance's is.
+          script = ''
+            probe() {
+              unshare --user --map-root-user --mount --net --pid --fork \
+                ${pkgs.runtimeShell} -c 'mount -t proc proc /proc && mount -t sysfs sysfs /sys' 2>/dev/null
+            }
+            # And the cgroup files the kernel says a delegation has. With one of them missing,
+            # LXC does not use the cgroup, and no computer has a memory or process limit.
+            limits() {
+              for file in $(cat /sys/kernel/cgroup/delegate); do
+                [ ! -e "/sys/fs/cgroup/$file" ] || [ -w "/sys/fs/cgroup/$file" ] || return 1
+              done
+            }
+            said=
+            until probe && limits; do
+              [ -n "$said" ] || echo "waiting for the host to mount an unmasked proc and sysfs in this container and delegate its cgroup"
+              said=1
+              sleep 0.5
+            done
+          '';
+        };
+        systemd.services.lxcfs.serviceConfig.ExecStart =
+          lib.mkForce "${lxcfsNested}/bin/lxcfs /var/lib/lxcfs";
+        # NixOS's Incus module gives root a billion ids from a million up, which this
+        # namespace does not have.
+        users.users.root = {
+          subUidRanges = lib.mkForce (
+            [
+              {
+                startUid = 65536;
+                count = inc.userNamespace.idCount - 65536;
+              }
+            ]
+            ++ lib.optional inc.homeMount {
+              startUid = imageUid;
+              count = 1;
+            }
+          );
+          subGidRanges = lib.mkForce (
+            [
+              {
+                startGid = 65536;
+                count = inc.userNamespace.idCount - 65536;
+              }
+            ]
+            ++ lib.optional inc.homeMount {
+              startGid = imageUid;
+              count = 1;
+            }
+          );
+        };
+      })
+
+      (lib.mkIf onZfs {
+        systemd.services.incus.path = [ zfs ];
+        systemd.services.rakazo-incus-storage = {
+          description = "Incus's state on the dataset its storage pool is on";
+          before = [
+            "incus.socket"
+            "incus.service"
+            "incus-startup.service"
+          ];
+          requiredBy = [
+            "incus.socket"
+            "incus.service"
+          ];
+          unitConfig.DefaultDependencies = false;
+          after = [ "local-fs.target" ];
+          conflicts = [ "shutdown.target" ];
+          path = [
+            zfs
+            pkgs.util-linux
+          ];
+          # Incus holds what is mounted here; a restart would take it away under it.
+          restartIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            TimeoutStartSec = 180;
+          };
+          script = ''
+            # In a container, the host delegates the dataset once this container has started.
+            said=
+            until zfs list -H -o name ${q inc.storage.dataset} >/dev/null 2>&1; do
+              [ -n "$said" ] || echo "waiting for the dataset "${q inc.storage.dataset}
+              said=1
+              sleep 0.5
+            done
+            zfs list -H -o name ${q stateDataset} >/dev/null 2>&1 \
+              || zfs create -o mountpoint=legacy ${q stateDataset}
+            mkdir -p /var/lib/incus
+            mountpoint -q /var/lib/incus \
+              || mount -i -t zfs -o nodev,nosuid ${q stateDataset} /var/lib/incus
+            # A pool without the database that names what is in it: a first start that did not
+            # finish. Incus refuses a dataset that is not empty, so start over.
+            if [ ! -e /var/lib/incus/database/global ] && zfs list -H -o name ${q poolDataset} >/dev/null 2>&1; then
+              echo "no Incus database, but a storage pool: starting the pool over"
+              zfs destroy -r ${q poolDataset}
+            fi
           '';
         };
       })
