@@ -3,7 +3,7 @@ title: Flake outputs
 description: The modules, library functions, packages, checks and commands that the rakazo-nix flake exports.
 order: 2
 tags: [reference, flake]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Packages, checks and the dev shell are built for `x86_64-linux` only.
@@ -50,7 +50,8 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `desktop-app`, `desktop-eval`, `desktop-pins`, `desktop-pins-hook`, `desktop-tailscale` | The client module and apps: evaluation, the pinned binaries and their update hook, and the Tailscale exposure of connectors. |
 | `devenv-root`, `devenv-shell`, `devenv-versions` | The development environment and the workspace template. |
 | `meetings-eval`, `meetings-service`, `meeting-record`, `meeting-notify`, `meeting-transcribe`, `beeper-bridge-service` | The meeting tools and the Beeper bridge, against fakes and in a VM. |
-| `patches-apply`, `patches-eval`, `patches-vitest`, `patches-mcp-vm`, `patches-incus-vm` | The carried patches apply to the pinned source, and their behaviour. |
+| `patches-apply`, `patches-eval`, `patches-vitest`, `patches-mcp-vm` | The carried patch applies to the pinned source, and its behaviour. `patches-vitest` also runs the harness's tests. |
+| `harness-incus-vm` | The harness's Incus provider mounts homes in a real Incus. |
 | `computer-files` | Every file upstream's computer image adds is installed in the NixOS computer, or left out with a reason. |
 | `computer-boot`, `incus-eval`, `incus-computers`, `incus-nspawn`, `incus-userns` | The Incus provider: evaluation, and computers in VMs. |
 | `server-upgrade` | A VM migrates, rolls a failed migration back, and starts again. |

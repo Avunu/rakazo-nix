@@ -3,7 +3,7 @@ title: Repository layout
 description: Where each part of rakazo-nix lives, how the flake discovers it, and what CI runs.
 order: 6
 tags: [reference, contributing]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `flake.nix` names only the inputs. The outputs are in `lib/flake.nix`, which finds things by directory, so adding one means adding a file.
@@ -18,6 +18,7 @@ updated: 2026-12-24
 | `templates/` | `templates.<name>` |
 | `pins/` | versions, hashes and names that `rakazo-update` writes |
 | `update-hooks/` | a program `rakazo-update` runs after the pin moves |
+| `harness/` | our entry points for the API and worker, around upstream's |
 | `patches/` | a patch on the upstream source the server is built from |
 | `py/rakazo_nix_tools/` | the `rakazo-nix` command |
 | `lib/` | the outputs, the service manifest and shared Nix |

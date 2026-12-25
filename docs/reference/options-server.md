@@ -354,7 +354,7 @@ string
 
 
 
-Mount the server’s copy of each bot’s home into its computer (carried patch 0002)
+Mount the server’s copy of each bot’s home into its computer (the harness)
 instead of copying files in and out\. Makes the ` rakazo ` user uid 1000,
 which the computer image’s user maps to\. Put /var/lib/rakazo/appdata/homes on a filesystem with a quota,
 mounted nosuid and nodev: workspace size limits no longer apply to a mounted home\.

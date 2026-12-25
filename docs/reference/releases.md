@@ -3,7 +3,7 @@ title: Releases
 description: How rakazo-nix is versioned and released, how a host follows a release, and the repository settings the automation needs.
 order: 7
 tags: [reference, releases, ci]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 rakazo-nix is released with [release-please](https://github.com/googleapis/release-please). Its version is its own, not Rakazo's: `image-lock.json` records which Rakazo release a version packages.
@@ -21,6 +21,7 @@ A host follows `github:Avunu/rakazo-nix/release`, and its own `flake.lock` pins 
 | Ready, checks pass | Read the release notes, then merge. |
 | Draft, with a "To do" list | Upstream's Compose file changed in a way `lib/manifest.nix` does not have. Push the change to `update/rakazo` and mark it ready. |
 | `patches-apply` fails | Rebase the patch it names ([`patches/README.md`](https://github.com/Avunu/rakazo-nix/blob/main/patches/README.md)) and push it to `update/rakazo`. |
+| `package-server` fails in `harness/` | Upstream changed something the harness uses ([the harness](architecture.md#the-harness)). Fix `harness/` and push it to `update/rakazo`. |
 | `computer-files` fails | Upstream's computer image has a new file: install it in `pkgs/computer`, or say in the test why not. |
 
 Until someone else commits to `update/rakazo`, each new release makes the branch again from `main`. After that it is only added to: your commits stay, and later releases go on top. Closing the pull request skips that release; the next one opens another.

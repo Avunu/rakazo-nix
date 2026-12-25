@@ -4,13 +4,13 @@ description: Let the server reach connectors on a user machine through Tailscale
 nav_title: Server connectors
 order: 16
 tags: [production, connectors]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 A connector is an MCP server that runs on a user's own machine, such as the Beeper bridge. The
 production server has to reach it over the user's tailnet (or a LAN), and upstream refuses
 every private address by default. This page covers the one option that opens exactly the hosts
-you name, and the two patches this flake carries (`patches/`).
+you name, and the patch this flake carries for it (`patches/`).
 
 ## Allow a connector host
 
@@ -55,14 +55,13 @@ Know before you list a host:
 - Bot computers (Docker or Incus) are separate: keep them off the tailnet with the network rules
   in `computers.md`. Nothing here gives a bot a route.
 
-## The carried patches
+## The carried patch: `MCP_PRIVATE_HOSTS`
 
-Both apply to upstream release v0.42.0 with `-p1`, change no dependency, and carry their
-tests. `checks.patches-vitest` runs upstream's own tests for `packages/adapters`, `apps/api` and
-`apps/worker` before and after, `patches-mcp-vm` runs the first against the real server on a
-tailnet-range address, and `patches-incus-vm` runs the second against a real Incus.
-
-### 0001: `MCP_PRIVATE_HOSTS`
+It applies to the pinned release with `-p1`, changes no dependency, and carries its tests.
+`checks.patches-vitest` runs upstream's own tests for `packages/adapters`, `packages/db`, `apps/api` and
+`apps/worker` before and after, and `patches-mcp-vm` runs the server on a tailnet-range address.
+It stays a patch because the address check has no place to plug into; what does is in
+[the harness](../reference/architecture.md#the-harness).
 
 Upstream description (also the patch header):
 
@@ -78,32 +77,3 @@ Touches `remote-mcp.ts` (policy and parser), `mcp-transport.ts`, `mcp-connector.
 `mcp/oauth/` and `mcp/sessions/`, `events/event-client.ts`, `mcp-server-tool.ts`, `installed-connectors.ts`
 (MCP installs only), the run runtime and the API's environment, router and two call sites.
 Unset, `mcpPrivateHosts` is `undefined` and every policy object is as before.
-
-### 0002: `INCUS_SANDBOX_HOME_MOUNT`
-
-> An Incus computer saves its home by copying regular files out over exec: symbolic links, empty
-> folders and permissions are lost, `.venv` and `node_modules` are left out, and one file over
-> the transfer limit makes every save fail. With `INCUS_SANDBOX_HOME_MOUNT=true` the provider
-> bind-mounts the server's copy of the home at `/home/rakazo`, as the Docker provider does, and
-> reports it as mounted (`hasMountedHome`, `persistentHome`, as the Kubernetes provider does), so
-> nothing is imported or exported.
-
-Requirements, all checked by `patches-incus-vm`:
-
-- Incus sees `DATA_DIR/homes` at the same path as the API and worker, and they run as uid and
-  gid 1000 (`users.users.rakazo.uid`), the computer image's user.
-- A restricted project sets `restricted.devices.disk=allow`,
-  `restricted.devices.disk.paths=<DATA_DIR>/homes`, `restricted.idmap.uid=1000` and
-  `restricted.idmap.gid=1000`; root's `/etc/subuid` and `/etc/subgid` contain `1000:1`.
-  The patch maps the id with `raw.idmap: both 1000 1000`: Incus rejects the disk device's
-  `shift` when the project restricts source paths, and rejects a source outside the allowed
-  folder whatever the provider sends.
-- Workspace save limits no longer bound a mounted home: put a quota on the dataset under
-  `DATA_DIR`. Mount that filesystem `nosuid,nodev`.
-- It is meant for the local filesystem home store. With an object-backed store the server still
-  copies, as for a mounted Kubernetes home.
-- Flag off, instances are created as before. The one difference is a read: whether an instance
-  mounts its home is asked of the instance, so turning the flag off while computers run never
-  exports over a live mount.
-- The provider's `serverHomeMount` capability becomes `optional` (as Kubernetes), and upstream's
-  pinned-capability test says so.

@@ -38,10 +38,11 @@ computers.
   API with `incus-computers`, `incus-nspawn` and `incus-userns`. The computer is a NixOS system
   (`pkgs/computer`), imported from the store; `computer-boot` tests it alone. The `.upstream` variants
   use Rakazo's published image and are not checks.
-- Carried patches: `MCP_PRIVATE_HOSTS`, the Incus home mount and images on the Incus server (`patches/`), each with unit, VM and
-  upstream-suite tests (`patches-*`). `connectors.privateHosts` sets the first.
-- Carried fix for migrating from a read-only install (`patches/0005-migrate-read-only-install.patch`):
-  v0.42.0's migrations would otherwise roll every upgrade back. Tested by `server-upgrade`.
+- Carried patch: `MCP_PRIVATE_HOSTS` (`patches/`), with unit, VM and upstream-suite tests
+  (`patches-*`). `connectors.privateHosts` sets it.
+- Harness (`harness/`): the Incus home mount and images on the Incus server, from our own API and
+  worker entry points, with no patch. Migrating from the read-only store is done by
+  `rakazo-migrate.service`. Tested by `patches-vitest`, `harness-incus-vm` and `server-upgrade`.
 - Desktop: the desktop app and command-line client (`pins/desktop.json`), and the Beeper connector
   published on a tailnet by `connectors.beeper.tailscale`.
 - A development workspace: `templates/workspace` and `flakeModules.default` (Node, pnpm, PostgreSQL 18).

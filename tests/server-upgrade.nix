@@ -20,6 +20,7 @@ let
       narHash = "sha256-ZSVAz7WAuj/yng3H2ktuoMV5Fen61PoIHOE0foC8wB4=";
     };
     carriedPatches = [ ];
+    harness = null;
   };
 
   # The pinned build plus a migration that commits before it fails, which no

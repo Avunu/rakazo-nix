@@ -34,7 +34,6 @@ otherwise the proxy is asked to connect to the checked private address.
 
 Set the variable on the API and the worker.
 ---
- .env.example                                  |   4 +
  apps/api/src/env.ts                           |   4 +
  apps/api/src/integrations/mcp-servers.ts      |   1 +
  apps/api/src/router.ts                        |   2 +
@@ -51,24 +50,9 @@ Set the variable on the API and the worker.
  .../adapters/src/mcp/sessions/mcp-sessions.ts |   3 +
  .../adapters/src/runs/assembly/run-runtime.ts |  12 +
  .../src/runs/executor/executor-deps.ts        |   1 +
- 17 files changed, 424 insertions(+), 4 deletions(-)
+ 16 files changed, 420 insertions(+), 4 deletions(-)
  create mode 100644 packages/adapters/src/mcp/private-hosts.test.ts
 
-diff --git a/.env.example b/.env.example
-index f844b3c..31da971 100644
---- a/.env.example
-+++ b/.env.example
-@@ -529,6 +529,10 @@ RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP=
- # Self-hosted voice is hidden from settings when this is unset and
- # RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC=0. Its connection details are entered in the UI.
- MCP_ALLOW_PRIVATE_ENDPOINT=
-+# Comma-separated exact hostnames of remote MCP servers that may resolve to private, CGNAT or
-+# IPv6 unique-local addresses, over HTTPS only, with MCP_ALLOW_PRIVATE_ENDPOINT left off. Every
-+# user can reach every port and path on a listed host. Set it on the API and the worker.
-+MCP_PRIVATE_HOSTS=
- # External credential providers for website logins (docs/external-credentials.md): origins,
- # each optionally bound to people as origin@userId+userId. Unset hides the feature.
- RAKAZO_CREDENTIAL_PROVIDER_ORIGINS=
 diff --git a/apps/api/src/env.ts b/apps/api/src/env.ts
 index 1d5f4bc..b01529f 100644
 --- a/apps/api/src/env.ts
