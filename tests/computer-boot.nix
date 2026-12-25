@@ -156,8 +156,9 @@ testers.runNixOSTest {
             " /usr/local/bin/agent-browser /usr/local/lib/librakazo-xcapture.so /usr/share/novnc/embed.html; do"
             " test -e $p || { echo missing $p; exit 1; }; done")
         bot("for c in python3 python flock Xvfb xdpyinfo x11vnc fluxbox xdotool wmctrl xterm websockify import"
-            " pgrep pkill dbus-launch curl git gh jq rg fd file sqlite3 unzip ssh uv node nix direnv; do"
+            " pgrep pkill dbus-launch curl git gh jq rg fd file sqlite3 unzip ssh uv node nix direnv ip ping; do"
             " command -v $c >/dev/null || { echo missing $c; exit 1; }; done")
+        bot("test -e /etc/chromium/policies/managed/rakazo-chromium.json")
         bot("agent-browser --version; python3 -c 'import websockets'")
         bot("python3 -c 'import ctypes; ctypes.CDLL(\"/usr/local/lib/librakazo-xcapture.so\")'")
 
@@ -168,6 +169,16 @@ testers.runNixOSTest {
         finally:
             print(machine.execute("incus exec c1 --user 1000 -- wmctrl -lx; incus exec c1 -- tail -20 /tmp/browser.log")[1])
         bot("curl -fsS http://127.0.0.1:9222/json/version")
+
+    with subtest("the page browser drives it, and pages have WebGL"):
+        page = (
+            "<title>loading</title><script>document.title ="
+            " document.createElement('canvas').getContext('webgl') ? 'webgl works' : 'no webgl'</script>"
+        )
+        bot(f"mkdir -p ~/site && echo {shlex.quote(page)} >~/site/index.html")
+        bot("cd ~/site && nohup python3 -m http.server 8123 >/tmp/site.log 2>&1 &")
+        shown = bot("sleep 1; rakazo-page-browser navigate '{\"url\": \"http://127.0.0.1:8123/\"}'")
+        assert "webgl works" in shown, shown
 
     with subtest("the bot uses Nix: its settings, a binary cache, a build, PostgreSQL"):
         shown = bot("nix config show")

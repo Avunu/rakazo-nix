@@ -21,10 +21,10 @@ do for an OCI image. Other values behave as before.
  create mode 100644 packages/adapters/src/providers/computer/incus/incus-server-image.test.ts
 
 diff --git a/.env.example b/.env.example
-index 3eaf875..3f981bc 100644
+index 9bc5dca..262227d 100644
 --- a/.env.example
 +++ b/.env.example
-@@ -249,6 +249,8 @@ INCUS_SANDBOX_SERVER_CERT=
+@@ -253,6 +253,8 @@ INCUS_SANDBOX_SERVER_CERT=
  # Optional; default is the default project.
  INCUS_SANDBOX_PROJECT=
  # Optional; defaults to ghcr.io/elie222/rakazo/computer:edge. Pin a release tag or digest.
@@ -148,6 +148,3 @@ index 0000000..f69dfb5
 +    expect(serverImageAlias("registry.example.test/rakazo/computer:v1")).toBeUndefined();
 +  });
 +});
--- 
-2.56.1
-

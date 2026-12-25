@@ -354,11 +354,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1797460341,
-        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "lastModified": 1798086939,
+        "narHash": "sha256-Mc6ANAQnCVw3upnHWRe4lQ5E3GE7q3Y3ANIU4fvZTJ0=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "rev": "6303457f2fb12eb269851596f8f82b0a5997de1d",
         "type": "github"
       },
       "original": {
@@ -410,16 +410,16 @@
     "rakazo": {
       "flake": false,
       "locked": {
-        "lastModified": 1796977917,
-        "narHash": "sha256-ZSVAz7WAuj/yng3H2ktuoMV5Fen61PoIHOE0foC8wB4=",
+        "lastModified": 1798093528,
+        "narHash": "sha256-YzbeIPYhI3H574bIsV5KQyqTrF1WXUTBt082R5gBErU=",
         "owner": "elie222",
         "repo": "rakazo",
-        "rev": "7330162c68691d1fe9218af25ed8ec426d615e8d",
+        "rev": "4b8002ecbb3765e5900d9efdc35d0d818fe54dd7",
         "type": "github"
       },
       "original": {
         "owner": "elie222",
-        "ref": "v0.26.0",
+        "ref": "v0.42.0",
         "repo": "rakazo",
         "type": "github"
       }

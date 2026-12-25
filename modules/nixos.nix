@@ -427,7 +427,9 @@ let
     '';
   };
 
-  rakazo-update = pkgs.callPackage ../pkgs/rakazo-update.nix { };
+  rakazo-update = pkgs.callPackage ../pkgs/rakazo-update.nix {
+    compose-drift = pkgs.callPackage ../pkgs/compose-drift.nix { };
+  };
 
   # CVE-2026-98432: an IPv4 header longer than 5 words carries options.
   tcpMitigation = pkgs.writeText "rakazo-tcp-options.nft" ''

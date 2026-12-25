@@ -12,6 +12,23 @@ Every push to `main` updates one release pull request. Merging it tags `vX.Y.Z`,
 
 A host follows `github:Avunu/rakazo-nix/release`, and its own `flake.lock` pins what it runs.
 
+## The upstream pin
+
+`upstream-update.yml` runs [`rakazo-update`](operations.md#every-release) four times a day and keeps one pull request, from the branch `update/rakazo`, at the newest Rakazo release with published images. A newer release updates the same pull request. A person merges it, because upstream's database migrations are one-way.
+
+| On the pull request | What to do |
+| --- | --- |
+| Ready, checks pass | Read the release notes, then merge. |
+| Draft, with a "To do" list | Upstream's Compose file changed in a way `lib/manifest.nix` does not have. Push the change to `update/rakazo` and mark it ready. |
+| `patches-apply` fails | Rebase the patch it names ([`patches/README.md`](https://github.com/Avunu/rakazo-nix/blob/main/patches/README.md)) and push it to `update/rakazo`. |
+| `computer-files` fails | Upstream's computer image has a new file: install it in `pkgs/computer`, or say in the test why not. |
+
+Until someone else commits to `update/rakazo`, each new release makes the branch again from `main`. After that it is only added to: your commits stay, and later releases go on top. Closing the pull request skips that release; the next one opens another.
+
+The run itself fails only when the pin cannot be moved at all, for example because GitHub or the registry does not answer.
+
+nixpkgs moves on its own, by Dependabot. When a Rakazo release needs a newer Node than `flake.lock` has, `devenv-versions` fails until nixpkgs is moved too. Its Playwright only gives a warning, since only upstream's browser tests use it.
+
 ## The bot computer
 
 The NixOS computer (`pkgs/computer`) is built from the same pins as everything else: `flake.lock` for nixpkgs and nixos-common, and Rakazo's scripts from the upstream source. It is in the host's closure, from the binary cache, so it needs no registry and no digest.

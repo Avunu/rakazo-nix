@@ -1,6 +1,7 @@
 {
   lib,
   writeShellApplication,
+  compose-drift,
   coreutils,
   curl,
   gnugrep,
@@ -12,6 +13,7 @@
 writeShellApplication {
   name = "rakazo-update";
   runtimeInputs = [
+    compose-drift
     coreutils
     curl
     gnugrep
@@ -23,7 +25,7 @@ writeShellApplication {
   text = ''
     usage() {
       cat <<'EOF'
-    Usage: rakazo-update [--flake-dir DIR] [--dry-run] [TAG|COMMIT]
+    Usage: rakazo-update [--flake-dir DIR] [--dry-run] [--drift-report FILE] [TAG|COMMIT]
 
     Run in a checkout of the rakazo-nix repo (default: the current directory).
     Moves the pinned upstream Rakazo: picks the newest upstream release whose
@@ -34,11 +36,17 @@ writeShellApplication {
 
     Then every executable in update-hooks/ runs, with RAKAZO_REV, RAKAZO_VERSION
     (empty for a plain commit) and RAKAZO_FLAKE_DIR set, to move whatever else
-    follows the pin. A hook writes only under pins/.
+    follows the pin. A hook writes only under pins/. The names of the variables each
+    service passes through (pins/compose-passthrough.json) follow upstream's Compose
+    file by themselves.
 
-    If upstream's Compose file no longer matches lib/manifest.nix it refuses,
+    If anything else in that file no longer matches lib/manifest.nix it refuses,
     prints the difference and puts every file back byte for byte. Any other
     failure does the same. It never commits, pushes or rebuilds, and needs no root.
+
+    With --drift-report FILE it moves the pin all the same and writes the difference
+    to FILE (empty when there is none), for someone to update the manifest on top of.
+    The compose-drift check fails until they do.
     EOF
     }
 
@@ -46,6 +54,7 @@ writeShellApplication {
     registry=ghcr.io
     flake_dir=.
     dry_run=0
+    drift_report=""
     target=""
     system=x86_64-linux
 
@@ -53,6 +62,7 @@ writeShellApplication {
       case $1 in
         --flake-dir) flake_dir=''${2:?--flake-dir needs a directory}; shift 2 ;;
         --dry-run) dry_run=1; shift ;;
+        --drift-report) drift_report=''${2:?--drift-report needs a file}; shift 2 ;;
         -h | --help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *) target=$1; shift ;;
@@ -173,6 +183,8 @@ writeShellApplication {
       exit 0
     fi
 
+    [ -z "$drift_report" ] || : >"$drift_report"
+
     # Put every file back, byte for byte, unless we reach the end. Written in
     # place so a read-only directory with writable files still works.
     snapshot=$(mktemp -d)
@@ -232,6 +244,13 @@ writeShellApplication {
         | .images.postgres |= (.tag = $pt | .digest = $pd)' \
         "$snapshot/image-lock.json" >"$lockfile"
     }
+    # The variables that are only passed through: data the manifest reads.
+    passthrough=pins/compose-passthrough.json
+    if [ -f "$snapshot/$passthrough" ]; then
+      compose-drift --passthrough "$compose" "$snapshot/$passthrough" >"$flake_dir/$passthrough" ||
+        die "could not read the variables in upstream's Compose file at $target"
+    fi
+
     # Digests first, with the old hash standing in, so the drift check sees the
     # new tags and a refusal doesn't cost a download.
     write_lock "$(jq -r '.images.computer.hash' "$snapshot/image-lock.json")"
@@ -239,13 +258,17 @@ writeShellApplication {
     # 3. The drift check: upstream's Compose file at the new commit against
     #    the service manifest, which still names the environment each service reads.
     if ! drift=$(nix_ build -L --no-link "$(realpath "$flake_dir")#checks.$system.compose-drift" 2>&1); then
-      if grep -q 'compose-drift> ' <<<"$drift"; then
-        sed -n 's/^[^>]*> //p' <<<"$drift" | grep -v '^structuredAttrs' >&2
-      else
+      if ! grep -q 'compose-drift> ' <<<"$drift"; then
         echo "$drift" >&2
+        die "could not run the drift check at $target"
       fi
-      die "refusing to move to $target: its Compose file no longer matches lib/manifest.nix (above).
+      # Only the check's own lines, once: nix prints the end of a failed log again.
+      drift=$(sed -n 's/^compose-drift> //p' <<<"$drift" | grep -v '^structuredAttrs' || true)
+      echo "$drift" >&2
+      [ -n "$drift_report" ] || die "refusing to move to $target: its Compose file no longer matches lib/manifest.nix (above).
     Update the manifest, then run rakazo-update again."
+      echo "rakazo-update: going on; lib/manifest.nix is still to be updated (above)" >&2
+      printf '%s\n' "$drift" >"$drift_report"
     fi
 
     # 4. Hash the computer image if its digest moved (this downloads it). pullImage
@@ -291,7 +314,7 @@ writeShellApplication {
 
     Moved rakazo from $current
                    to $target ($ref)
-    Changed: flake.nix, flake.lock and image-lock.json (nothing is committed or rebuilt).
+    Changed: flake.nix, flake.lock, image-lock.json and pins/ (nothing is committed or rebuilt).
 
     Next:
       git diff                    # review the new computer image digest

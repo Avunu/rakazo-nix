@@ -3,7 +3,7 @@ title: Architecture
 description: The systemd units rakazo-nix runs, how secrets reach them, how bot computers are kept off the host's network, and what pins the upstream source.
 order: 3
 tags: [reference, architecture, security]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 ## The units
@@ -48,6 +48,6 @@ For Incus computers, see [Computers](../production/computers.md).
 
 `flake.nix`, `flake.lock` and `image-lock.json` name one upstream commit; the module refuses to build if they disagree. The server is built from that commit's pnpm lock, with the patches in `patches/` applied, and PostgreSQL comes from nixpkgs. The bot computer image is the only image fetched, by digest, when the system is built, so a failed download never touches the running stack. Only [`rakazo-update`](operations.md#upgrade) moves the pin.
 
-`lib/manifest.nix` also records the environment each upstream service reads, taken from upstream's Compose file. A check fails when upstream's file says something else, so a changed variable or service is noticed before it ships.
+`lib/manifest.nix` also records the environment each upstream service reads, taken from upstream's Compose file. Variables that are only passed through when set are listed in `pins/compose-passthrough.json`, which `rakazo-update` writes. A check fails when upstream's file says something else, so a changed variable or service is noticed before it ships.
 
 The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL`, `RAKAZO_LOOPBACK_HOST` and `RAKAZO_UPDATER_URL` are not set. Upstream blocks its personal local CLI model providers only inside containers, so they are not blocked on a native install.

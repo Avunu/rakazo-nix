@@ -38,10 +38,10 @@ computers.
   API with `incus-computers`, `incus-nspawn` and `incus-userns`. The computer is a NixOS system
   (`pkgs/computer`), imported from the store; `computer-boot` tests it alone. The `.upstream` variants
   use Rakazo's published image and are not checks.
-- Carried backport of upstream #8725 (`patches/0003-incus-exec-end-frame.patch`): with Incus newer
-  than 7.0.2, no Incus computer started without it.
 - Carried patches: `MCP_PRIVATE_HOSTS`, the Incus home mount and images on the Incus server (`patches/`), each with unit, VM and
   upstream-suite tests (`patches-*`). `connectors.privateHosts` sets the first.
+- Carried fix for migrating from a read-only install (`patches/0005-migrate-read-only-install.patch`):
+  v0.42.0's migrations would otherwise roll every upgrade back. Tested by `server-upgrade`.
 - Desktop: the desktop app and command-line client (`pins/desktop.json`), and the Beeper connector
   published on a tailnet by `connectors.beeper.tailscale`.
 - A development workspace: `templates/workspace` and `flakeModules.default` (Node, pnpm, PostgreSQL 18).
@@ -56,8 +56,9 @@ computers.
    mode is the default, and it needs a web server that can join the bot networks.
 4. **Personal CLI model providers.** Upstream blocks them only inside containers, so they are not
    blocked on this native install.
-5. **Upstream drift.** The manifest matches the pinned release. A pin move that needs manifest
-   changes is refused, and the drift check lists them.
+5. **Upstream drift.** The manifest matches the pinned release. The `upstream-update` workflow keeps
+   one pull request at the newest release. The names of passed-through variables follow by themselves;
+   any other difference makes it a draft that lists them, for a person.
 6. **Known code problems, not fixed here:**
    - `rakazo.target` has no `After=` on its services, so it can report active before they are healthy.
    - The `rakazo-check` image check looks the image up by name only. It does not compare digests.
@@ -68,9 +69,8 @@ computers.
 8. **Meeting transcription.** The Whisper model is not pinned to a revision (`pkgs/meeting-transcribe.*`).
 9. **Kernel fix.** Once the host runs a kernel with the CVE fix, the TCP mitigation can go. That
    depends on nixpkgs.
-10. **CI has not run on GitHub.** The workflows pass actionlint and zizmor, and the upstream update
-    script is tested with a fake `gh`. Runners, the App secrets, rulesets and the entry in the
-    documentation site's registry are not set up (docs/reference/releases.md).
+10. **No ruleset on `main`.** Nothing requires `lint`, `flake` and `pr-policy`, so auto-merge does not
+    wait for them (docs/reference/releases.md).
 11. **Upgrading PostgreSQL 16.** PostgreSQL 18 uses a new data directory, so a host that moves from 16
     needs a dump and restore (docs/production/server.md).
 12. **Not run for real.** A Cloudflare tunnel, a real tailnet, Wayland and deep links in the desktop

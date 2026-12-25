@@ -16,6 +16,8 @@ updated: 2026-12-24
 | `modules/desktop/` | a part of `nixosModules.client` |
 | `parts/` | a flake-parts module: formatter, dev shell, repository checks, the options reference, the tools |
 | `templates/` | `templates.<name>` |
+| `pins/` | versions, hashes and names that `rakazo-update` writes |
+| `update-hooks/` | a program `rakazo-update` runs after the pin moves |
 | `patches/` | a patch on the upstream source the server is built from |
 | `py/rakazo_nix_tools/` | the `rakazo-nix` command |
 | `lib/` | the outputs, the service manifest and shared Nix |
@@ -43,5 +45,5 @@ Commits are [conventional commits](https://www.conventionalcommits.org/) as `com
 | `autofix.yml` | pushes what the formatters would change |
 | `docs.yml` | builds these pages as the documentation site will |
 | `dependabot-auto-merge.yml` | merges Dependabot's nix and hook bumps once the checks pass |
-| `upstream-update.yml` | opens a pull request when upstream Rakazo releases |
+| `upstream-update.yml` | keeps one pull request at the newest Rakazo release |
 | `release.yml` | see [Releases](releases.md) |

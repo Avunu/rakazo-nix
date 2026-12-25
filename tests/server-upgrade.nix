@@ -9,14 +9,15 @@
   nixosModules,
 }:
 let
-  # The release before the pin (v0.25.0), built by the same recipe.
+  # An earlier release (v0.26.0), built by the same recipe: old enough that the way to the pin
+  # has migrations in several batches.
   previous = server.override {
     upstream = builtins.fetchTree {
       type = "github";
       owner = "elie222";
       repo = "rakazo";
-      rev = "7c7b01c549ee1b9a4fbcd4dc0b143af668831338";
-      narHash = "sha256-HV9k1W9Kq77S3//uDA0ZGS4Kf2hJnzlIYHsaCHa9yOo=";
+      rev = "7330162c68691d1fe9218af25ed8ec426d615e8d";
+      narHash = "sha256-ZSVAz7WAuj/yng3H2ktuoMV5Fen61PoIHOE0foC8wB4=";
     };
     carriedPatches = [ ];
   };
@@ -103,7 +104,7 @@ testers.runNixOSTest {
     machine.fail("systemctl cat rakazo-supervisor.service")
 
     with subtest("the previous release: an owner account from the first-account link"):
-        assert not applied("20270129000000_meeting_attendees")
+        assert not applied("20270312000000_routine_computer_allow_in_chat_watch")
         link = machine.succeed("rakazo first-account-link").strip()
         origin, token = link.split("/sign-up#setup=")
         assert origin == "http://127.0.0.1:5173", link
@@ -126,7 +127,7 @@ testers.runNixOSTest {
         before = snapshots()
         machine.succeed(f"{base}/specialisation/upgraded/bin/switch-to-configuration test >&2", timeout=900)
         wait_stack()
-        assert applied("20270129000000_meeting_attendees")
+        assert applied("20270312000000_routine_computer_allow_in_chat_watch")
         assert len(snapshots()) == len(before) + 1, (before, snapshots())
         # In the journal's order: api and worker stopped, then the migration ran.
         lines = machine.succeed(

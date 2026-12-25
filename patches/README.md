@@ -2,7 +2,7 @@
 
 Changes to upstream Rakazo that this flake needs and upstream does not have yet. Every
 `*.patch` file here is applied to the pinned upstream source when the server is built, in
-name order, so number them: `0001-short-name.patch`.
+name order, so number them: `0001-short-name.patch`. A number is not used again.
 
 - Make a patch against the pinned commit with `git format-patch`, so it applies with `-p1`.
   The commit message is the patch header: write it as the pull request description to
@@ -21,7 +21,7 @@ name order, so number them: `0001-short-name.patch`.
 | --- | --- | --- |
 | `0001-mcp-private-hosts.patch` | `MCP_PRIVATE_HOSTS` (comma-separated hostnames) | `services.rakazo.server.connectors.privateHosts` (`modules/server/connectors.nix`) |
 | `0002-incus-home-mount.patch` | `INCUS_SANDBOX_HOME_MOUNT` (`true`) | `modules/incus.nix`, in `settings` (API and worker) |
-| `0003-incus-exec-end-frame.patch` | none | Backport of upstream #8725 (in v0.29.0): Incus computers start again on Incus newer than 7.0.2. Delete when the pin reaches v0.29.0 |
 | `0004-incus-server-image.patch` | `INCUS_SANDBOX_COMPUTER_IMAGE` (`incus-image://<alias>`) | `modules/incus.nix`: the NixOS computer, imported from the store |
+| `0005-migrate-read-only-install.patch` | none | Upgrades from the Nix store: without it, migrations that run in batches are applied and then rolled back with `EACCES` |
 
 See `docs/production/connectors.md`.

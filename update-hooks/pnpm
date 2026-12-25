@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Moves pins/pnpm.json after rakazo-update moves the upstream pin: the pnpm the server is
+# built with is the one upstream's package.json names (`packageManager`). rakazo-update runs
+# this with RAKAZO_REV and RAKAZO_FLAKE_DIR set; it needs curl and jq.
+set -euo pipefail
+
+: "${RAKAZO_REV:?}" "${RAKAZO_FLAKE_DIR:?}"
+pin=$RAKAZO_FLAKE_DIR/pins/pnpm.json
+
+die() {
+  echo "update-hooks/pnpm: $*" >&2
+  exit 1
+}
+
+manager=$(curl -fsS "https://raw.githubusercontent.com/elie222/rakazo/$RAKAZO_REV/package.json" |
+  jq -re .packageManager) || die "could not read packageManager at $RAKAZO_REV"
+# `pnpm@1.2.3`, which Corepack may follow with `+sha512.<hash of another tarball>`.
+[[ $manager =~ ^pnpm@([0-9]+\.[0-9]+\.[0-9]+)(\+.*)?$ ]] || die "upstream names $manager, not a pnpm release"
+version=${BASH_REMATCH[1]}
+hash=$(curl -fsS "https://registry.npmjs.org/@pnpm/exe.linux-x64/$version" | jq -re .dist.integrity) ||
+  die "@pnpm/exe.linux-x64 $version is not on npm"
+[[ $hash == sha512-* ]] || die "npm gave no sha512 for @pnpm/exe.linux-x64 $version"
+
+mkdir -p "$RAKAZO_FLAKE_DIR/pins"
+new=$(jq -n --arg v "$version" --arg h "$hash" '{version: $v, hash: $h}')
+printf '%s\n' "$new" >"$pin"

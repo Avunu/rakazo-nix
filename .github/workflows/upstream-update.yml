@@ -1,16 +1,17 @@
 name: upstream-update
 
 # Moves the pinned upstream Rakazo to its newest release with published images, by
-# `rakazo-update`, and opens a pull request for a person to merge (upstream's database
-# migrations are one-way, so nothing merges it by itself). A release whose Compose file
-# no longer matches lib/manifest.nix is refused, and this run fails with the difference.
+# `rakazo-update`, and keeps one pull request (update/rakazo) at it for a person to merge:
+# upstream's database migrations are one-way, so nothing merges it by itself. Upstream
+# releases about once a day, so a newer release updates the same pull request.
 #
-# The same run builds the bot computer image with Nix on the new release's image and pushes it,
-# so that the pull request can name its digest (docs/reference/releases.md).
+# What the update cannot do alone is on the pull request, not in a failed run here: a Compose
+# file that differs from lib/manifest.nix makes it a draft that lists the difference, and
+# check.yml comments the checks that fail (a carried patch that no longer applies, say).
 
 on:
   schedule:
-    - cron: "20 7 * * *"
+    - cron: "20 1,7,13,19 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -28,17 +29,15 @@ jobs:
       contents: write # the branch
       pull-requests: write # the pull request
       actions: write # gh workflow run: a GITHUB_TOKEN push raises no event
-      packages: write # the bot computer image with Nix
     steps:
       - uses: Avunu/nix-devops/.github/actions/clear-runner@208acf4fa41b777d737ecbf7960767fb1f272feb # v1.23.0
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the script tells the branch's commits from main's
           persist-credentials: true # zizmor: ignore[artipacked] the script pushes
 
-      - name: Update the pin and open a pull request
+      - name: Update the pin and its pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ github.token }}
         run: .github/scripts/upstream-update.sh

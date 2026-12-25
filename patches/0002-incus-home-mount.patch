@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: nixos-rakazo <nixos-rakazo@example.com>
 Date: Fri, 11 Dec 2026 12:20:28 -0500
-Subject: [PATCH 2/2] feat(incus): mount the server's home into the computer
+Subject: [PATCH] feat(incus): mount the server's home into the computer
 
 An Incus computer saves its home by copying regular files out over exec. Symbolic
 links, empty folders and permissions are lost, .venv and node_modules are left
@@ -39,10 +39,10 @@ as before.
  create mode 100644 packages/adapters/src/providers/computer/incus/incus-home-mount.test.ts
 
 diff --git a/.env.example b/.env.example
-index a64222f..3eaf875 100644
+index 31da971..9bc5dca 100644
 --- a/.env.example
 +++ b/.env.example
-@@ -254,6 +254,12 @@ INCUS_SANDBOX_COMPUTER_IMAGE=
+@@ -258,6 +258,12 @@ INCUS_SANDBOX_COMPUTER_IMAGE=
  INCUS_SANDBOX_CPU_LIMIT=
  INCUS_SANDBOX_MEMORY_LIMIT=
  INCUS_SANDBOX_PROCESS_LIMIT=
@@ -56,10 +56,10 @@ index a64222f..3eaf875 100644
  # An exe.dev API token, or an SSH private key on the account (may be one line or use \n
  # escapes), best one limited to a tag. Keep it on the API and worker only.
 diff --git a/packages/adapters/src/computers/computer-provider-descriptor.ts b/packages/adapters/src/computers/computer-provider-descriptor.ts
-index 0c1c6b4..9063754 100644
+index 2d7fa53..36d8c31 100644
 --- a/packages/adapters/src/computers/computer-provider-descriptor.ts
 +++ b/packages/adapters/src/computers/computer-provider-descriptor.ts
-@@ -59,6 +59,7 @@ export interface SandboxProviderOptions {
+@@ -62,6 +62,7 @@ export interface SandboxProviderOptions {
    incusCpuLimit?: string;
    incusMemoryLimit?: string;
    incusProcessLimit?: string;
@@ -68,7 +68,7 @@ index 0c1c6b4..9063754 100644
    exeTag?: string;
    exeComputerImage?: string;
 diff --git a/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts b/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
-index 1604cbb..13a6713 100644
+index 0623a6e..ef3ca69 100644
 --- a/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
 +++ b/packages/adapters/src/computers/sandbox/sandbox-kind-capabilities.test.ts
 @@ -41,7 +41,7 @@ const EXPECTED: Record<KnownSandboxKind, Row> = {
@@ -81,10 +81,10 @@ index 1604cbb..13a6713 100644
    "local-vm": [true, true, false, false, DEFAULT_SCREEN, "never", true, false],
    wuying: [false, false, true, false, DEFAULT_SCREEN, "never", false, true],
 diff --git a/packages/adapters/src/providers/computer/incus/incus-computer.ts b/packages/adapters/src/providers/computer/incus/incus-computer.ts
-index 71bb1b8..0fca3d4 100644
+index d49722c..784b692 100644
 --- a/packages/adapters/src/providers/computer/incus/incus-computer.ts
 +++ b/packages/adapters/src/providers/computer/incus/incus-computer.ts
-@@ -9,7 +9,8 @@ export const incusComputer: ComputerProviderDefinition = {
+@@ -11,7 +11,8 @@ export const incusComputer: ComputerProviderDefinition = {
      nativeShell: false,
      runsOnUserMachine: false,
      screen: DEFAULT_COMPUTER_SCREEN,
@@ -93,8 +93,8 @@ index 71bb1b8..0fca3d4 100644
 +    serverHomeMount: "optional",
      serverOwnsStoredTeamHome: true,
      storedHomeIsBackup: false,
-   },
-@@ -23,6 +24,7 @@ export const incusComputer: ComputerProviderDefinition = {
+     refNamesLatestDisk: true,
+@@ -26,6 +27,7 @@ export const incusComputer: ComputerProviderDefinition = {
      incusCpuLimit: { name: "INCUS_SANDBOX_CPU_LIMIT" },
      incusMemoryLimit: { name: "INCUS_SANDBOX_MEMORY_LIMIT" },
      incusProcessLimit: { name: "INCUS_SANDBOX_PROCESS_LIMIT" },
@@ -102,7 +102,7 @@ index 71bb1b8..0fca3d4 100644
    },
    async create(opts) {
      const { IncusSandboxProvider } = await import("./incus-sandbox.js");
-@@ -36,6 +38,7 @@ export const incusComputer: ComputerProviderDefinition = {
+@@ -39,6 +41,7 @@ export const incusComputer: ComputerProviderDefinition = {
        cpuLimit: opts.incusCpuLimit,
        memoryLimit: opts.incusMemoryLimit,
        processLimit: opts.incusProcessLimit,
@@ -258,7 +258,7 @@ index 0000000..5e4f453
 +  });
 +});
 diff --git a/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts b/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
-index 1a0d095..920cc7a 100644
+index a56b50d..4b3c803 100644
 --- a/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
 +++ b/packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
 @@ -18,6 +18,7 @@ export interface Instance {
@@ -278,7 +278,7 @@ index 1a0d095..920cc7a 100644
        return this.failStart
          ? { status: "Failure", status_code: 400, err: "Failed to start instance" }
 diff --git a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
-index 6ac43fc..f8f3e24 100644
+index 3f085f4..b112365 100644
 --- a/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
 +++ b/packages/adapters/src/providers/computer/incus/incus-sandbox.ts
 @@ -1,5 +1,6 @@
