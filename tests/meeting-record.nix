@@ -1,6 +1,5 @@
 # meeting-record builds through shellcheck. Capture needs a live PipeWire
-# session, so that's tested by hand; this checks what the bar reads (status)
-# and that the bar plugin ships where Noctalia's path source looks.
+# session, so that's tested by hand; this checks what a bar reads (status).
 {
   runCommand,
   meeting-record,
@@ -36,9 +35,6 @@ runCommand "meeting-record-test" { nativeBuildInputs = [ meeting-record ]; } ''
   got=$(meeting-record-status)
   [ "''${got%% *}" = saving ] || failed "saving: got '$got'"
 
-  p=${meeting-record}/share/noctalia-plugins/meeting-recorder
-  grep -qx 'id = "rakazo/meeting-recorder"' $p/plugin.toml || failed "plugin manifest missing"
-  [ -f $p/widget.luau ] || failed "plugin widget missing"
   [ -x ${meeting-record}/bin/meeting-record ] || failed "meeting-record missing"
 
   echo "all meeting-record checks passed"

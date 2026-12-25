@@ -4,7 +4,7 @@ description: Record meetings on your machine and turn them into Markdown transcr
 nav_title: Meetings
 order: 13
 tags: [desktop, meetings]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 The client module, `nixosModules.client`, also turns recordings into Markdown transcripts the bots
@@ -39,27 +39,18 @@ A transcript's date is the recording file's modified time. `mv` keeps it, but a 
 it today, so use `cp -p`. `speakers` are voice labels (`SPEAKER_00`), not names. `attendees` starts
 empty for you or an agent to fill in. `duration` runs to the last words spoken.
 
-To record a call, click the microphone in the bar (or run `meeting-record`, or bind it to a
-key). The button turns red with a timer. Click again to stop, and a box asks for a name: type one
-or pick a recent meeting, and Enter or Escape keeps "Meeting Oct 31, 2:15 PM". The recording
-lands in `inbox/` under that name and is transcribed from there. When the transcript is
-written, a notification says so, and clicking it opens the transcript. A recording that fails
-gets a notification with the reason and a **Try again** button. `meeting-record start "Weekly
-sync"` names it up front and skips the box. If you plug in a headset mid-call, the recording
-follows it.
+To record a call, run `meeting-record` (bind it to a key), and run it again to stop. A box then
+asks for a name when Noctalia is running: type one or pick a recent meeting, and Enter or Escape
+keeps "Meeting Oct 31, 2:15 PM". Without Noctalia the date is the name. The recording lands in
+`inbox/` under that name and is transcribed from there. When the transcript is written, a
+notification says so, and clicking it opens the transcript. A recording that fails gets a
+notification with the reason and a **Try again** button. `meeting-record start "Weekly sync"`
+names it up front and skips the box. If you plug in a headset mid-call, the recording follows it.
+The notifications come from `meeting-notify`, a user service in the desktop session
+(`recorder.notify.enable`, `journalctl --user -u meeting-notify`).
 
-The bar button is a Noctalia plugin installed with the module. Turn it on once:
-
-```sh
-noctalia msg plugins source add meetings path /run/current-system/sw/share/noctalia-plugins
-noctalia msg plugins enable rakazo/meeting-recorder
-```
-
-Then add it in Settings → Bar, or put `[widget.meetings]` with `type =
-"rakazo/meeting-recorder:recorder"` in `~/.local/state/noctalia/settings.toml` and list
-`"meetings"` in a bar. Right-click opens the transcripts folder. The notifications come from
-`meeting-notify`, a user service in the desktop session (`recorder.notify.enable`,
-`journalctl --user -u meeting-notify`).
+For a bar button, have it run `meeting-record` and poll `meeting-record-status`, which prints one
+line: `<idle|recording|saving> <seconds recording> <queued> <failed> <meetings folder>`.
 
 `journalctl -u meeting-transcribe` shows each run. Transcription runs at idle priority, so it
 won't slow a call down. On a laptop CPU, `small` takes roughly as long as the recording. Set
