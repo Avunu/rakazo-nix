@@ -1,5 +1,6 @@
 # Upstream's tests for the projects the carried patches touch, run on the pinned source and
-# again with the patches applied, in one install. Some upstream tests cannot pass in the Nix
+# again with the patches and the harness, whose own tests run too, in one install. The second run
+# has upstream's Incus tests make the harness's provider in place of upstream's. Some upstream tests cannot pass in the Nix
 # sandbox (they run apt-get or expect an FHS), so the bar is the comparison: with the patches,
 # nothing that passed fails or goes missing, and nothing new fails.
 {
@@ -63,6 +64,8 @@ let
         problems.append("too little of upstream's suite ran for the comparison to mean anything")
     if not added:
         problems.append("the patches' own tests did not run")
+    if not any("/harness/" in file for file, _ in patched):
+        problems.append("the harness's tests did not run")
     if problems:
         sys.exit("\n".join(problems))
   '';
@@ -98,6 +101,12 @@ full.overrideAttrs (old: {
     for p in ${
       lib.concatMapStringsSep " " (patch: "${patch}") carriedPatches
     }; do patch -p1 < "$p"; done
+    cp -r ${../harness} apps/api/src/harness
+    support=packages/adapters/src/providers/computer/incus/incus-sandbox.test-support.ts
+    sed -i \
+      -e 's/return new IncusSandboxProvider(/return new NixIncusSandbox(/' \
+      -e '1i import { NixIncusSandbox } from "../../../../../../apps/api/src/harness/incus.js";' $support
+    grep -q 'return new NixIncusSandbox(' $support
     run patched.json
     python3 ${compare} | tee summary.txt || { grep -A30 ' FAIL ' patched.json.log | head -300; exit 1; }
   '';

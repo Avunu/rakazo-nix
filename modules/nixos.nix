@@ -170,7 +170,18 @@ let
       [ "$done" != "$stamp" ] || exit 100
     '';
     migrate = pkgs.writeShellScript "rakazo-migrations" ''
-      exec ${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js
+      # Upstream runs the migrations in batches from copies that keep the folders' modes, and
+      # cannot remove a copy of the store's read-only ones: every migration is applied, and the
+      # run still fails with EACCES. So it gets its database package with writable migrations.
+      set -euo pipefail
+      PATH=${pkgs.coreutils}/bin:$PATH
+      package=$RAKAZO_DB_PACKAGE_DIR
+      RAKAZO_DB_PACKAGE_DIR=$(mktemp -d -t rakazo-db.XXXXXX)
+      trap 'rm -rf "$RAKAZO_DB_PACKAGE_DIR"' EXIT
+      ln -s "$package"/* "$RAKAZO_DB_PACKAGE_DIR/"
+      rm "$RAKAZO_DB_PACKAGE_DIR/prisma"
+      cp -r --no-preserve=mode "$package/prisma" "$RAKAZO_DB_PACKAGE_DIR/prisma"
+      ${nodejs}/bin/node --enable-source-maps ${app}/apps/api/dist/cli/migrate-database.js
     '';
     onSuccess = pgScript "rakazo-migrate-record" ''
       ${stamp}

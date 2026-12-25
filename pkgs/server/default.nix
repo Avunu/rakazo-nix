@@ -19,6 +19,8 @@
   upstream,
   # patches/*.patch, applied to the upstream source before the build.
   carriedPatches,
+  # harness/: our own entry points for the api and worker. null leaves upstream's.
+  harness ? ../../harness,
   roots ? [
     "."
     "apps/api"
@@ -129,6 +131,26 @@ stdenv.mkDerivation {
       await build(serverBuildOptions("apps/web/server/standalone-server.ts", "apps/web/dist-server/index.js"));
     '
 
+    ${lib.optionalString (harness != null) ''
+      # The api and worker again, through the harness, in place of upstream's bundles. It names
+      # upstream's own modules and private members, so a type error here means they changed.
+      cp -r ${harness} apps/api/src/harness
+      # Upstream's type checker is a prebuilt program, which needs this system's loader.
+      find node_modules/.pnpm/@tsrs+*/node_modules/@tsrs -type f -name tsrs -exec \
+        patchelf --set-interpreter "$(<"$NIX_CC/nix-support/dynamic-linker")" \
+          --set-rpath ${lib.makeLibraryPath [ stdenv.cc.cc ]} {} +
+      node_modules/.bin/tsrs --noEmit -p apps/api/src/harness/tsconfig.json
+      node --input-type=module -e '
+        import { build } from "esbuild";
+        import { serverBuildOptions } from "./scripts/build-server.mjs";
+        for (const app of ["api", "worker"])
+          await build(serverBuildOptions(`apps/api/src/harness/''${app}.ts`, `apps/''${app}/dist/index.js`));
+      '
+      for app in api worker; do
+        grep -q NixIncusSandbox "apps/$app/dist/index.js" ||
+          { echo "the $app bundle is without the harness" >&2; exit 1; }
+      done
+    ''}
     # The module runs these by name: the account tools and the worker's health check.
     for js in apps/worker/dist/health-check.js apps/api/dist/cli/{migrate-database,first-account-link,bootstrap-owner,admin}.js; do
       test -f "$js" || { echo "the build did not produce $js" >&2; exit 1; }

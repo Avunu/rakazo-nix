@@ -448,7 +448,7 @@ in
       type = types.bool;
       default = true;
       description = ''
-        Mount the server's copy of each bot's home into its computer (carried patch 0002)
+        Mount the server's copy of each bot's home into its computer (the harness)
         instead of copying files in and out. Makes the `rakazo` user uid ${toString imageUid},
         which the computer image's user maps to. Put ${homes} on a filesystem with a quota,
         mounted nosuid and nodev: workspace size limits no longer apply to a mounted home.

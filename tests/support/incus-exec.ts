@@ -1,16 +1,16 @@
-// Runs one script in an existing Incus computer through upstream's own provider code, with the
+// Runs one script in an existing Incus computer through the provider the server runs, with the
 // restricted certificate the module made (tests/support/incus-vm.nix). Prints one JSON line:
 // { code, output }. Arguments: instance name, bot id, script. Environment: the paths and
 // values the module hands the API and worker.
 import { readFileSync } from "node:fs";
 import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
-import { IncusSandboxProvider } from "../../../packages/adapters/src/providers/computer/incus/incus-sandbox.js";
+import { NixIncusSandbox } from "./harness/incus.js";
 
 const env = process.env;
 const [name, botId, script] = process.argv.slice(2);
 if (!name || !botId || script === undefined) throw new Error("usage: incus-exec NAME BOT SCRIPT");
 
-const provider = new IncusSandboxProvider({
+const provider = new NixIncusSandbox({
   url: env.INCUS_SANDBOX_URL!,
   clientCert: readFileSync(env.INCUS_SANDBOX_CLIENT_CERT!, "utf8"),
   clientKey: readFileSync(env.INCUS_SANDBOX_CLIENT_KEY!, "utf8"),

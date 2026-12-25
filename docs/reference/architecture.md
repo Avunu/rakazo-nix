@@ -3,7 +3,7 @@ title: Architecture
 description: The systemd units rakazo-nix runs, how secrets reach them, how bot computers are kept off the host's network, and what pins the upstream source.
 order: 3
 tags: [reference, architecture, security]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 ## The units
@@ -46,8 +46,26 @@ For Incus computers, see [Computers](../production/computers.md).
 
 ## The pin
 
-`flake.nix`, `flake.lock` and `image-lock.json` name one upstream commit; the module refuses to build if they disagree. The server is built from that commit's pnpm lock, with the patches in `patches/` applied, and PostgreSQL comes from nixpkgs. The bot computer image is the only image fetched, by digest, when the system is built, so a failed download never touches the running stack. Only [`rakazo-update`](operations.md#upgrade) moves the pin.
+`flake.nix`, `flake.lock` and `image-lock.json` name one upstream commit; the module refuses to build if they disagree. The server is built from that commit's pnpm lock, with the patches in `patches/` applied and [the harness](#the-harness) around it, and PostgreSQL comes from nixpkgs. The bot computer image is the only image fetched, by digest, when the system is built, so a failed download never touches the running stack. Only [`rakazo-update`](operations.md#upgrade) moves the pin.
 
 `lib/manifest.nix` also records the environment each upstream service reads, taken from upstream's Compose file. Variables that are only passed through when set are listed in `pins/compose-passthrough.json`, which `rakazo-update` writes. A check fails when upstream's file says something else, so a changed variable or service is noticed before it ships.
 
 The Compose-only settings `EMAIL_COPY_DIR`, `INGRESS_UPSTREAM_URL`, `RAKAZO_LOOPBACK_HOST` and `RAKAZO_UPDATER_URL` are not set. Upstream blocks its personal local CLI model providers only inside containers, so they are not blocked on a native install.
+
+## The harness
+
+Where upstream has a seam, this repository uses its own code around Rakazo instead of a patch on it. `harness/` holds the entry points of the API and worker: each imports upstream's own, after putting a provider of ours in upstream's table of computer providers. They are bundled with upstream's build script, in place of upstream's bundles, so the units run them by the same names.
+
+| Need | How |
+| --- | --- |
+| `INCUS_SANDBOX_HOME_MOUNT` (`true`): mount the server's copy of a bot's home | `NixIncusSandbox` (`harness/incus.ts`), a subclass of upstream's Incus provider that changes the one request creating an instance |
+| `INCUS_SANDBOX_COMPUTER_IMAGE` (`incus-image://<alias>`): start from an image on the Incus server | the same |
+| Migrate from the read-only Nix store | `rakazo-migrate.service` runs upstream's own command with `RAKAZO_DB_PACKAGE_DIR` naming a temporary copy with writable migrations |
+
+The harness still uses upstream's modules by path and two private members of its provider. A change there does not conflict, as a patch would, so three things look for it:
+
+- The server build type-checks the harness against upstream's source, and fails.
+- `patches-vitest` runs the harness's tests, and upstream's own Incus tests with our provider in place of upstream's. One fails when upstream's provider reads a setting the harness does not pass on.
+- At run time, a computer made by a request the harness did not see is deleted and its start fails, so no bot works in a home that is not mounted.
+
+`harness-incus-vm` and the `incus-*` checks run it against a real Incus, and `server-upgrade` migrates a real database.

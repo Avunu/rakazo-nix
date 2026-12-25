@@ -4,7 +4,7 @@ description: Run each bot computer as a NixOS system in an unprivileged Incus co
 nav_title: Computers
 order: 15
 tags: [production, incus]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `services.rakazo.server.computers.provider = "incus"` runs each bot's computer as an unprivileged
@@ -47,7 +47,7 @@ would fall back to its own defaults.
 Docker computers work on the server's own copy of a bot's home. Upstream's Incus provider
 copies files in and out over exec instead, which loses symbolic links, empty folders and
 permissions, leaves out `.venv` and `node_modules`, and fails every save when one file is over
-64 MiB. With `computers.incus.homeMount = true` (the default), carried patch 0002 mounts
+64 MiB. With `computers.incus.homeMount = true` (the default), the [harness](../reference/architecture.md#the-harness) mounts
 `<stateDir>/appdata/homes/<key>` at `/home/rakazo` instead, as Docker does, so nothing is
 copied. This needs:
 
@@ -59,7 +59,7 @@ copied. This needs:
   Not JuiceFS.
 
 Incus refuses the disk device's `shift` option in a project that restricts disk paths, so the
-patch maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` instead.
+harness maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` instead.
 
 ## The computer
 

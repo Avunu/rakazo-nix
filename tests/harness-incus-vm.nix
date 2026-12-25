@@ -1,4 +1,4 @@
-# INCUS_SANDBOX_HOME_MOUNT against a real Incus: the patched provider starts a computer from an
+# INCUS_SANDBOX_HOME_MOUNT against a real Incus: the harness's provider starts a computer from an
 # OCI image in a restricted project (the setup the home mount has to work in), and the files it
 # writes land in the server's copy of its home, owned by uid 1000, and survive the instance.
 # The image is a stand-in with the tools the provider's commands need.
@@ -69,7 +69,7 @@ let
   };
 
   # The server's bundler, run on the e2e script, so it is the code the server runs: the
-  # patched source, the pinned dependencies, the same esbuild options.
+  # same source and harness, the pinned dependencies, the same esbuild options.
   marker = "# The production tree starts from nothing.";
   e2e =
     assert lib.assertMsg (lib.hasInfix marker
@@ -82,7 +82,7 @@ let
           [ marker ]
           [
             ''
-              cp ${./support/patches-incus-e2e.ts} apps/api/src/incus-e2e.ts
+              cp ${./support/harness-incus-e2e.ts} apps/api/src/incus-e2e.ts
               node --input-type=module -e '
                 import { build } from "esbuild";
                 import { serverBuildOptions } from "./scripts/build-server.mjs";
@@ -95,7 +95,7 @@ let
     });
 in
 testers.runNixOSTest {
-  name = "rakazo-patches-incus-home-mount";
+  name = "rakazo-harness-incus-home-mount";
 
   nodes.machine =
     { pkgs, ... }:

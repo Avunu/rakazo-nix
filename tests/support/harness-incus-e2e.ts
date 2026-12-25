@@ -1,9 +1,9 @@
-// Runs the patched Incus provider against a real Incus server (tests/patches-incus-vm.nix).
+// Runs the harness's Incus provider against a real Incus server (tests/harness-incus-vm.nix).
 // Each RESULT line is read back by the test script.
 import { mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:https";
 import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
-import { IncusSandboxProvider } from "../../../packages/adapters/src/providers/computer/incus/incus-sandbox.js";
+import { NixIncusSandbox } from "./harness/incus.js";
 
 const env = process.env;
 const options = {
@@ -26,7 +26,7 @@ const context = (): AdapterContext => ({
 });
 const say = (key: string, value: unknown) => console.log(`RESULT ${key} ${JSON.stringify(value)}`);
 
-async function run(provider: IncusSandboxProvider, computer: ComputerRef, script: string) {
+async function run(provider: NixIncusSandbox, computer: ComputerRef, script: string) {
   let output = "";
   let code: number | undefined;
   for await (const event of provider.execute(computer, { argv: ["bash", "-c", script] }, context())) {
@@ -60,8 +60,8 @@ function patchInstance(name: string, body: unknown): Promise<string> {
   });
 }
 
-const mounted = new IncusSandboxProvider({ ...options, homeMount: true });
-const plain = new IncusSandboxProvider(options);
+const mounted = new NixIncusSandbox({ ...options, homeMount: true });
+const plain = new NixIncusSandbox(options);
 
 // The mount on: files written by the computer land in the server's home, owned by uid 1000.
 const homeA = `${HOMES}/bot-a`;
