@@ -1,3 +1,8 @@
 # The label of the organisation's self-hosted runners.
 self-hosted-runner:
   labels: [nixos]
+paths:
+  .github/workflows/check.yml:
+    ignore:
+      # Newer than actionlint: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+      - 'unexpected key "queue" for "concurrency" section'

@@ -38,6 +38,14 @@ jobs:
 
   flake:
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","nixos"]') }}
+    # One at a time on our runners, which share a host's memory: with several VM suites at
+    # once, a test VM was lost mid-run. `queue: max` lets the rest wait; the default would
+    # cancel all but the newest, and a cancelled required check blocks its pull request. A
+    # fork's job runs on GitHub's machines, in a group of its own.
+    concurrency:
+      group: ${{ github.event.pull_request.head.repo.fork && format('flake-{0}', github.run_id) || 'flake' }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read # the checkout
     steps:
