@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.0.0](https://github.com/Avunu/rakazo-nix/compare/v2.0.0...v3.0.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **meetings:** the meetings module no longer installs the rakazo/meeting-recorder Noctalia plugin or links /share/noctalia-plugins.
+
+### Features
+
+* **meetings:** drop the Noctalia bar plugin ([#41](https://github.com/Avunu/rakazo-nix/issues/41)) ([2b6eb0b](https://github.com/Avunu/rakazo-nix/commit/2b6eb0b1e72756f843e8214dc0b0a3b12fcc0759))
+* move to Rakazo v0.42.0 and keep one update pull request ([#43](https://github.com/Avunu/rakazo-nix/issues/43)) ([1c5ae1a](https://github.com/Avunu/rakazo-nix/commit/1c5ae1a3d31fdd4388e5a03e3a822cb7c50934d2))
+* replace three carried patches with a harness ([#46](https://github.com/Avunu/rakazo-nix/issues/46)) ([2eecb89](https://github.com/Avunu/rakazo-nix/commit/2eecb890f38248e18b01de847b6333ad361d53e5))
+
+
+### Bug Fixes
+
+* **deps:** bump https://github.com/astral-sh/ruff-pre-commit ([#37](https://github.com/Avunu/rakazo-nix/issues/37)) ([a0f86c2](https://github.com/Avunu/rakazo-nix/commit/a0f86c26604b14344b45b13de6505b07bb289013))
+* **deps:** bump the github-actions group with 5 updates ([#39](https://github.com/Avunu/rakazo-nix/issues/39)) ([48a9574](https://github.com/Avunu/rakazo-nix/commit/48a957479e4398819c9e4b59290163502eb73737))
+* **deps:** bump the nix group with 2 updates ([#38](https://github.com/Avunu/rakazo-nix/issues/38)) ([c84f0fc](https://github.com/Avunu/rakazo-nix/commit/c84f0fc38b109108d48dbac067086dc96aff67e1))
+* **deps:** move the upstream pin to Rakazo v0.43.0 ([#44](https://github.com/Avunu/rakazo-nix/issues/44)) ([1368d98](https://github.com/Avunu/rakazo-nix/commit/1368d9852805f77ec3ac3b440217e9fffb64936b))
+* **server:** run the server on the Node it was built with ([#47](https://github.com/Avunu/rakazo-nix/issues/47)) ([d000299](https://github.com/Avunu/rakazo-nix/commit/d0002993180f7a626f04848589fca98fa3db9894))
+
 ## [2.0.0](https://github.com/Avunu/rakazo-nix/compare/v1.3.0...v2.0.0) (2026-12-24)
 
 
