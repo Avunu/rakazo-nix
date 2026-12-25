@@ -4,12 +4,14 @@ description: "Run Rakazo as native systemd services on NixOS: units, users, secr
 nav_title: Server
 order: 14
 tags: [production, server]
-updated: 2026-12-11
+updated: 2026-12-25
 ---
 
 `nixosModules.server` runs Rakazo as native systemd services. This page covers what
 is specific to a production host: how it is hardened, how upgrades and rollbacks work,
 and how to make the first account.
+
+The units run the Node the server was built with (`package.nodejs`), not the host's. Upstream raises its minimum for Node's security releases, so do not make rakazo-nix's `nixpkgs` follow an older one: the server then refuses to evaluate and names the version it needs.
 
 ## Users and database
 

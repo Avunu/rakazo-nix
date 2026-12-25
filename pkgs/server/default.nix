@@ -35,6 +35,11 @@ let
   nodejs = pkgs.nodejs_24;
   pnpm = pkgs.callPackage ./pnpm.nix { };
 
+  # Upstream's `engines.node`, such as "^24.24.0 || >=26.15.1". Not only for the build: the
+  # units run this Node too.
+  engines = (lib.importJSON (upstream + "/package.json")).engines.node;
+  minimumNode = lib.head (builtins.match "\\^([0-9.]+).*" engines);
+
   lockFile = upstream + "/pnpm-lock.yaml";
 
   pruned = stdenv.mkDerivation {
@@ -95,6 +100,12 @@ let
     npm_config_audit = "false";
   };
 in
+assert lib.assertMsg
+  (
+    lib.versionAtLeast nodejs.version minimumNode
+    && lib.versions.major nodejs.version == lib.versions.major minimumNode
+  )
+  "rakazo-nix: this Rakazo needs Node ${engines}, and this nixpkgs has ${nodejs.version}. Do not make rakazo-nix's nixpkgs follow one this old.";
 stdenv.mkDerivation {
   pname = "rakazo-server";
   version = upstream.shortRev or "unknown";
@@ -191,7 +202,12 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    inherit pruned kept plan;
+    inherit
+      nodejs
+      pruned
+      kept
+      plan
+      ;
   };
 
   meta.license = lib.licenses.asl20;
