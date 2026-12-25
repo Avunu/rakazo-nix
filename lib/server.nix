@@ -67,7 +67,10 @@ in
   inherit databaseUrlTemplate;
   inherit (types) absolutePath settingsEnv;
   computerRef = "${computerImage.name}:${computerImage.tag}";
-  nodejs = pkgs.nodejs_24;
+  # The Node the server was built with and checked against (pkgs/server), whatever the host's
+  # nixpkgs has: upstream raises its minimum for security releases, sooner than a host moves.
+  # A package without one, such as a test's stand-in, runs on the host's.
+  nodejs = cfg.package.nodejs or pkgs.nodejs_24;
   supervisorUrl = "http://127.0.0.1:${toString supervisorPort}";
   dataDir = "${cfg.stateDir}/appdata";
 

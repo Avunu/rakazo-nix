@@ -783,6 +783,26 @@ let
       !(notIsolated.virtualisation.docker.daemon.settings ? default-address-pools)
       && !(notIsolated.systemd.services ? rakazo-computer-firewall)
     ))
+    # A host's nixpkgs may be older than this flake's: upstream's minimum Node must still hold.
+    (expect "the units run the Node the server was built with, not the host's" (
+      let
+        built = "/server-node";
+        host = evalHost {
+          services.rakazo.server = {
+            enable = true;
+            package = lib.mkForce (enabled.services.rakazo.server.package // { nodejs = built; });
+          };
+        };
+      in
+      enabled.services.rakazo.server.package ? nodejs
+      &&
+        lib.all (name: lib.hasInfix "${built}/bin/node" (toString (unit host name).serviceConfig.ExecStart))
+          [
+            "api"
+            "worker"
+            "web"
+          ]
+    ))
     (expect "a pool smaller than /24 is refused" (
       lib.any (lib.hasInfix "computer.network.pool") (failedAssertions badPool)
     ))
