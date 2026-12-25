@@ -73,7 +73,7 @@ stdenv.mkDerivation {
     chmod 755 $out/bin/fbsetbg
     ln -s /run/current-system/sw/bin/python3 $out/bin/python
 
-    install -m 644 page_secrets.py $out/lib/rakazo/
+    install -m 644 page_secrets.py session_hydrate.py $out/lib/rakazo/
     install -m 755 librakazo-xcapture.so $out/lib/
     # Upstream's makes a passwd entry for whatever uid runs the image, through a preloaded
     # library. Here the user is in /etc/passwd.
@@ -83,7 +83,7 @@ stdenv.mkDerivation {
     install -m 644 fluxbox.init $out/etc/fluxbox/init
     install -m 644 fluxbox.apps $out/etc/fluxbox/apps
     install -m 644 fluxbox.menu $out/etc/fluxbox/menu
-    install -m 644 mimeapps.list browser-policy.json $out/etc/
+    install -m 644 mimeapps.list browser-policy.json chromium-policy.json $out/etc/
 
     cp -r --no-preserve=mode ${novnc}/share/webapps/novnc $out/share/novnc
     install -m 644 embed.html clipboard-bridge.js mobile-keyboard.js $out/share/novnc/

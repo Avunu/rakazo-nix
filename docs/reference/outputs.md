@@ -45,12 +45,13 @@ Packages, checks and the dev shell are built for `x86_64-linux` only.
 | `web-socket` | A VM serves the web UI on the unix socket systemd creates for it: its owner and mode, socket activation, the group that may dial it, restarts and stops, and the tunnel connector's unit settings (the connector itself is not run). |
 | `rakazo-web-serve` | The wrapper that runs the web UI on its socket, run four ways against a stand-in bundle: socket activation, a `WEB_SOCKET` path, and refusing a live socket, a regular file, or no socket. |
 | `computer-isolation` | In VMs, bot networks reach the internet and DNS, not the host or its LAN. |
-| `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `upstream-update` | The tools, against fakes. |
+| `rakazo-check`, `rakazo-secrets`, `rakazo-update`, `pnpm-pin-hook`, `upstream-update` | The tools, against fakes. |
 | `nix-lint`, `shared-config`, `ci-pins`, `dependabot`, `check-names`, `workflows` | The repository's own files. |
 | `desktop-app`, `desktop-eval`, `desktop-pins`, `desktop-pins-hook`, `desktop-tailscale` | The client module and apps: evaluation, the pinned binaries and their update hook, and the Tailscale exposure of connectors. |
 | `devenv-root`, `devenv-shell`, `devenv-versions` | The development environment and the workspace template. |
 | `meetings-eval`, `meetings-service`, `meeting-record`, `meeting-notify`, `meeting-transcribe`, `beeper-bridge-service` | The meeting tools and the Beeper bridge, against fakes and in a VM. |
 | `patches-apply`, `patches-eval`, `patches-vitest`, `patches-mcp-vm`, `patches-incus-vm` | The carried patches apply to the pinned source, and their behaviour. |
+| `computer-files` | Every file upstream's computer image adds is installed in the NixOS computer, or left out with a reason. |
 | `computer-boot`, `incus-eval`, `incus-computers`, `incus-nspawn`, `incus-userns` | The Incus provider: evaluation, and computers in VMs. |
 | `server-upgrade` | A VM migrates, rolls a failed migration back, and starts again. |
 | `options-doc` | The options reference can be generated. |

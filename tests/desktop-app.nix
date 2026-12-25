@@ -75,7 +75,8 @@ testers.runNixOSTest {
     with subtest("the desktop app opens its window and draws its first screen"):
         machine.succeed(as_alice("rakazo-desktop >/tmp/app.log 2>&1 &"))
         machine.wait_until_succeeds(as_alice("xdotool search --onlyvisible --class rakazo"), timeout=180)
-        machine.wait_for_text(r"Welcome to Rakazo", timeout=180)
+        # A first launch opens Rakazo Cloud, which this machine cannot reach.
+        machine.wait_for_text(r"(Switch server|reach Rakazo Cloud)", timeout=180)
         machine.sleep(20)
         machine.screenshot("rakazo-desktop")
         machine.succeed(as_alice("xdotool search --onlyvisible --class rakazo"))

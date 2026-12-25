@@ -192,6 +192,8 @@ let
                   computer.memory = "3g";
                   signups.enable = true; # the scenario signs up through the API
                 };
+                # As the test driver does for its own machines: nobody reads manuals here.
+                documentation.enable = false;
                 environment.systemPackages = [
                   pkgs.curl
                   pkgs.python3

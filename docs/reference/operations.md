@@ -3,7 +3,7 @@ title: Operations
 description: Check a running Rakazo, read its logs, back it up and restore it, upgrade the upstream pin and roll back.
 order: 4
 tags: [reference, operations, backups, upgrades]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 ## Everyday commands
@@ -91,7 +91,7 @@ A host takes a new rakazo-nix release by updating its flake input (`nix flake up
 > [!IMPORTANT]
 > Back up first. Migrations run before the API starts and only go forward: going back a generation restores the old server, not the old database schema.
 
-Moving the upstream pin happens in a checkout of rakazo-nix. The `upstream-update` workflow does it daily and opens a pull request. By hand:
+Moving the upstream pin happens in a checkout of rakazo-nix. The `upstream-update` workflow does it and keeps [one pull request](releases.md#the-upstream-pin) at the newest release. By hand:
 
 ```sh
 rakazo-update              # the newest release with published images
@@ -99,9 +99,9 @@ rakazo-update vX.Y.Z       # a release, or a commit
 rakazo-update --dry-run    # show what it would pick
 ```
 
-It rewrites `flake.nix`, `flake.lock` and `image-lock.json`, runs the drift check and then every executable in `update-hooks/`. It never commits, pushes or rebuilds, needs no root, and never moves back unless you name an older tag or commit. If anything fails, every file is put back as it was.
+It rewrites `flake.nix`, `flake.lock`, `image-lock.json` and `pins/compose-passthrough.json`, runs the drift check and then every executable in `update-hooks/`, which write the other files in `pins/`. It never commits, pushes or rebuilds, needs no root, and never moves back unless you name an older tag or commit. If anything fails, every file is put back as it was.
 
-If upstream's Compose file changed, the update is refused with the differences by service and field. Change `lib/manifest.nix` to match (and the module, if a new field needs wiring), run `nix flake check` until `compose-drift` passes, and update again.
+A variable that upstream's Compose file only passes through needs nothing from you: its name goes in `pins/compose-passthrough.json`. If the file changed in any other way, the update is refused with the differences by service and field. Change `lib/manifest.nix` to match (and the module, if a new field needs wiring), run `nix flake check` until `compose-drift` passes, and update again. `--drift-report FILE` moves the pin all the same and writes the differences to `FILE`, so you can change the manifest on top.
 
 ## Roll back
 

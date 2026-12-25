@@ -4,7 +4,7 @@ description: Let the server reach connectors on a user machine through Tailscale
 nav_title: Server connectors
 order: 16
 tags: [production, connectors]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 A connector is an MCP server that runs on a user's own machine, such as the Beeper bridge. The
@@ -35,7 +35,7 @@ What a listed name gets, and what it does not:
 | Loopback, link-local (169.254/16, fe80::/10), cloud metadata, multicast | refused |
 | `::ffff:10.0.0.1`, NAT64 forms, `0.0.0.0` | refused |
 | `http://` | refused |
-| A redirect | refused, never followed |
+| A redirect | followed only where upstream follows one (the same origin, or to and from its `www.` name), and checked against the list again; anywhere else is refused |
 | The name's answer changes after the first check | checked again on every connection |
 | `a.workstation.example.ts.net`, a trailing dot, another case or port | the name is compared as the URL parser spells it: case and IDN are folded, subdomains and trailing-dot spellings are not the listed name |
 | IP literals, wildcards, `host:port`, URLs in the list | refused at evaluation (and by the server at startup) |
@@ -57,7 +57,7 @@ Know before you list a host:
 
 ## The carried patches
 
-Both apply to upstream release v0.26.0 with `-p1`, change no dependency, and carry their
+Both apply to upstream release v0.42.0 with `-p1`, change no dependency, and carry their
 tests. `checks.patches-vitest` runs upstream's own tests for `packages/adapters`, `apps/api` and
 `apps/worker` before and after, `patches-mcp-vm` runs the first against the real server on a
 tailnet-range address, and `patches-incus-vm` runs the second against a real Incus.
@@ -71,11 +71,11 @@ Upstream description (also the patch header):
 > member, for MCP, API and GraphQL connectors, secret requests and model endpoints alike.
 > `MCP_PRIVATE_HOSTS` is a comma-separated list of exact DNS names. With the flag off, an MCP URL
 > whose hostname is listed may resolve to private, CGNAT or unique-local addresses over HTTPS.
-> Loopback, link-local and metadata addresses, mixed answers and redirects stay refused, and the
-> answer is checked again at connect time. It applies to MCP only.
+> Loopback, link-local and metadata addresses and mixed answers stay refused, a followed redirect
+> is checked against the list again, and the answer is checked again at connect time. It applies to MCP only.
 
 Touches `remote-mcp.ts` (policy and parser), `mcp-transport.ts`, `mcp-connector.ts`,
-`mcp-oauth.ts`, `events/event-client.ts`, `mcp-server-tool.ts`, `installed-connectors.ts`
+`mcp/oauth/` and `mcp/sessions/`, `events/event-client.ts`, `mcp-server-tool.ts`, `installed-connectors.ts`
 (MCP installs only), the run runtime and the API's environment, router and two call sites.
 Unset, `mcpPrivateHosts` is `undefined` and every policy object is as before.
 

@@ -4,6 +4,8 @@
 # nothing that passed fails or goes missing, and nothing new fails.
 {
   lib,
+  coreutils,
+  openssl,
   python3,
   writeText,
   server,
@@ -69,7 +71,10 @@ full.overrideAttrs (old: {
   name = "rakazo-patches-vitest";
   # Applied by hand, after the run without them.
   patches = [ ];
-  nativeBuildInputs = old.nativeBuildInputs ++ [ python3 ];
+  nativeBuildInputs = old.nativeBuildInputs ++ [
+    openssl
+    python3
+  ];
   buildPhase = ''
     export HOME="$NIX_BUILD_TOP/home"
     mkdir -p "$HOME"
@@ -79,9 +84,12 @@ full.overrideAttrs (old: {
     (cd packages/db && pnpm run generate)
     # Sources of the projects the server leaves out: some tests read them.
     cp -r --update=none --no-preserve=mode ${upstream}/. .
+    # The programs the tests write and run: the sandbox has no /usr/bin/env.
+    grep -rlZ '#!/usr/bin/env' packages/adapters/src --include='*.test.ts' --include='*.test-support.ts' |
+      xargs -0 sed -i 's,#!/usr/bin/env,#!${coreutils}/bin/env,'
 
     run() {
-      node node_modules/vitest/vitest.mjs run packages/adapters apps/api apps/worker \
+      node node_modules/vitest/vitest.mjs run packages/adapters packages/db apps/api apps/worker \
         --maxWorkers="$NIX_BUILD_CORES" --reporter=dot --reporter=json --outputFile.json="$1" \
         > "$1.log" 2>&1 || true
       test -s "$1" || { cat "$1.log"; exit 1; }

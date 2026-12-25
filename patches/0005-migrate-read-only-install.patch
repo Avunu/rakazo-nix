@@ -1,0 +1,136 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nixos-rakazo <nixos-rakazo@example.com>
+Date: Thu, 24 Dec 2026 22:18:19 -0500
+Subject: [PATCH] fix(db): migrate from a read-only install
+
+An upgrade whose migrations run in more than one batch, or that holds one back,
+copies the migrations folder to a temporary one and removes it at the end. The
+recursive copy keeps the folders' modes. When the server is installed read-only
+(a Nix store, an unpacked image layer) and does not run as root, the copy cannot
+be removed: every migration has been applied, and the run still fails with EACCES.
+
+Copy the files into new folders instead.
+---
+ .../src/database/deferred-migrations.test.ts  | 43 ++++++++++++++++++-
+ .../db/src/database/deferred-migrations.ts    | 31 ++++++++++---
+ 2 files changed, 66 insertions(+), 8 deletions(-)
+
+diff --git a/packages/db/src/database/deferred-migrations.test.ts b/packages/db/src/database/deferred-migrations.test.ts
+index d3076d4c9..b03c14481 100644
+--- a/packages/db/src/database/deferred-migrations.test.ts
++++ b/packages/db/src/database/deferred-migrations.test.ts
+@@ -1,5 +1,5 @@
+ import { execFileSync } from "node:child_process";
+-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -100,6 +100,47 @@ describe("deployMigrations", () => {
+     expect(execFileSync).toHaveBeenCalledTimes(1);
+   });
+ 
++  it("stages batches from a read-only install and removes them", async () => {
++    const readOnly = mkdtempSync(path.join(tmpdir(), "deferred-migrations-read-only-"));
++    const folders = ["20000101000000_applied", "20000102000000_add", "20000103000000_index"];
++    const statements = [addColumn, addColumn, "CREATE INDEX CONCURRENTLY i ON probe (id);"];
++    folders.forEach((name, index) => {
++      mkdirSync(path.join(readOnly, name));
++      writeFileSync(path.join(readOnly, name, "migration.sql"), statements[index]!);
++      chmodSync(path.join(readOnly, name), 0o555);
++    });
++    chmodSync(readOnly, 0o555);
++    database.query.mockImplementation(async (sql) => ({
++      rows: sql.includes("to_regclass")
++        ? [{ exists: true }]
++        : sql.startsWith("SELECT migration_name")
++          ? [{ migration_name: folders[0] }]
++          : [],
++    }));
++    const runs: { path: string; present: boolean[] }[] = [];
++    vi.mocked(execFileSync).mockImplementation((_file, _args, options) => {
++      const staged = String(options?.env?.RAKAZO_MIGRATIONS_PATH);
++      const present = folders.map((name) => existsSync(path.join(staged, name, "migration.sql")));
++      runs.push({ path: staged, present });
++      return "";
++    });
++    try {
++      await deployMigrations({
++        migrationUrl: "postgres://owner@db.invalid/app",
++        dbPackageDir,
++        migrationsDir: readOnly,
++      });
++      expect(runs.map((run) => run.present)).toEqual([
++        [true, true, false],
++        [true, true, true],
++      ]);
++      expect(existsSync(runs[0]!.path)).toBe(false);
++    } finally {
++      for (const name of ["", ...folders]) chmodSync(path.join(readOnly, name), 0o755);
++      rmSync(readOnly, { recursive: true, force: true });
++    }
++  });
++
+   it("reports a failed lock check together with the migration's failure", async () => {
+     const checkFailed = new Error("connection refused");
+     database.query.mockImplementation(answering([]));
+diff --git a/packages/db/src/database/deferred-migrations.ts b/packages/db/src/database/deferred-migrations.ts
+index 3816a472d..4111a21c5 100644
+--- a/packages/db/src/database/deferred-migrations.ts
++++ b/packages/db/src/database/deferred-migrations.ts
+@@ -1,5 +1,5 @@
+ import { execFileSync } from "node:child_process";
+-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
++import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { createRequire } from "node:module";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+@@ -200,6 +200,26 @@ function prismaCli(dbPackageDir: string) {
+   return path.join(path.dirname(manifest), "build/index.js");
+ }
+ 
++/**
++ * Copies entries of the migrations folder into new folders. A recursive copy keeps the folders'
++ * modes, and those of a read-only install (a Nix store, an image layer) cannot be removed again.
++ */
++function stageMigrations(
++  migrationsDir: string,
++  staged: string,
++  include: (name: string) => boolean,
++) {
++  for (const entry of readdirSync(migrationsDir, { withFileTypes: true })) {
++    if (!include(entry.name)) continue;
++    const source = path.join(migrationsDir, entry.name);
++    const target = path.join(staged, entry.name);
++    if (entry.isDirectory()) {
++      mkdirSync(target);
++      stageMigrations(source, target, () => true);
++    } else copyFileSync(source, target);
++  }
++}
++
+ /**
+  * `prisma migrate deploy` from the database package, without the migrations held back this run.
+  * A migration gives up on a lock the running release holds after a short wait, instead of stalling
+@@ -227,15 +247,12 @@ export async function deployMigrations(input: {
+     if (held.length || batches.length > 1) {
+       staged = mkdtempSync(path.join(tmpdir(), "rakazo-migrations-"));
+       const omitted = new Set([...held, ...batches.flatMap((batch) => batch.names)]);
+-      cpSync(migrationsDir, staged, {
+-        recursive: true,
+-        filter: (source) => !omitted.has(path.relative(migrationsDir, source).split(path.sep)[0]!),
+-      });
++      stageMigrations(migrationsDir, staged, (name) => !omitted.has(name));
+     }
+     for (const batch of batches) {
+       if (staged) {
+-        for (const name of batch.names)
+-          cpSync(path.join(migrationsDir, name), path.join(staged, name), { recursive: true });
++        const names = new Set(batch.names);
++        stageMigrations(migrationsDir, staged, (name) => names.has(name));
+       }
+       const deployUrl = batch.concurrent
+         ? input.migrationUrl
+-- 
+2.56.1
+

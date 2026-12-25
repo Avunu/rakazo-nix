@@ -1,10 +1,10 @@
 {
-  "version": "0.26.0",
+  "version": "0.42.0",
   "appimage": {
-    "hash": "sha256-OTlUu6SGps6QEg0q8ukZK5bLWyir0FIyHEQtN1cEYfY="
+    "hash": "sha256-NtzeUtosl5YW0iWCLpPNoF4tg9W+dG61SM5qLD0JWcY="
   },
   "cli": {
-    "version": "0.1.2",
-    "hash": "sha512-8T5P90wdlAY4q7ya2z5u7W/dRVCstDV0WObnIhXfa2llbd7iljogoU+Pya4u1wyD/kwo4TfhYR8aO0D/lqhgIg=="
+    "version": "0.1.3",
+    "hash": "sha512-p8DQMwkDPMvQjUiv7z+GDNW60VsBjeHPfxF6M1woxfasSX+ykuHQoOC/gc2uVyeOLhVf8fYraDvFTwDDRb6zUQ=="
   }
 }

@@ -44,8 +44,10 @@ let
         echo "{\"hash\":\"sha256-new\",\"storePath\":\"$PWD/upstream\",\"locked\":{\"lastModified\":1,\"owner\":\"elie222\",\"repo\":\"rakazo\",\"rev\":\"$rev\",\"type\":\"github\"}}"
         ;;
       "build -L")
+        [ -z "''${FAKE_BROKEN:-}" ] || { echo 'error: no space left' >&2; exit 1; }
         if [ -n "''${FAKE_DRIFT:-}" ]; then
           echo 'compose-drift> api: environment.NEW is new upstream' >&2
+          echo '       > api: environment.NEW is new upstream' >&2
           exit 1
         fi
         ;;
@@ -73,7 +75,26 @@ runCommand "rakazo-update-test"
 
     mkdir upstream
     mkdir -p upstream/infra/compose
-    echo "image: postgres:16@sha256:$(printf '%064d' 2)" >upstream/infra/compose/docker-compose.images.yml
+    cat >upstream/infra/compose/docker-compose.images.yml <<YML
+    x-app: &app
+      SHARED:
+    services:
+      postgres:
+        image: postgres:16@sha256:$(printf '%064d' 2)
+      api:
+        image: app
+        environment:
+          <<: *app
+          LITERAL: "1"
+          DEFAULTED: \''${DEFAULTED:-on}
+          EMPTY: \''${EMPTY:-}
+          SECRET: \''${SECRET:?}
+          API_ONLY:
+      brand-new:
+        image: app
+        environment:
+          NEW:
+    YML
 
     fresh() {
       rm -rf repo
@@ -82,6 +103,7 @@ runCommand "rakazo-update-test"
       cp ${../flake.lock} repo/flake.lock
       cp ${../image-lock.json} repo/image-lock.json
       echo old >repo/pins/example
+      echo '{"api":["GONE","SHARED"],"dropped":["KEPT"]}' >repo/pins/compose-passthrough.json
       chmod -R u+w repo
       keep
     }
@@ -107,6 +129,8 @@ runCommand "rakazo-update-test"
     rakazo-update --flake-dir repo
     agree v9.9.9 ref "$nines"
     [ "$(jq -r .version repo/image-lock.json)" = 9.9.9 ] || failed "no version"
+    jq -e '. == {api: ["API_ONLY", "EMPTY", "SHARED"], dropped: ["KEPT"]}' repo/pins/compose-passthrough.json ||
+      failed "the passed-through variables do not follow the Compose file"
     rakazo-update --flake-dir repo | grep -q 'Nothing to do' || failed "a second run must do nothing"
 
     # A tag that is not a plain version is passed over (the hostile one is newest), and
@@ -141,6 +165,20 @@ runCommand "rakazo-update-test"
     if FAKE_DRIFT=1 rakazo-update --flake-dir repo 2>err; then failed "drift must refuse"; fi
     grep -q 'environment.NEW' err || failed "drift report missing"
     unchanged drift
+
+    # With --drift-report the pin moves and the difference is in the file, once.
+    FAKE_DRIFT=1 rakazo-update --flake-dir repo --drift-report drift.txt || failed "drift with a report must go on"
+    agree v9.9.9 ref "$nines"
+    [ "$(cat drift.txt)" = 'api: environment.NEW is new upstream' ] || failed "drift report: $(cat drift.txt)"
+    fresh
+    rakazo-update --flake-dir repo --drift-report drift.txt
+    [ ! -s drift.txt ] || failed "no drift must leave the report empty"
+    # Any other failure of the check is not drift.
+    fresh
+    if FAKE_BROKEN=1 rakazo-update --flake-dir repo --drift-report drift.txt; then
+      failed "a check that did not run must fail the update"
+    fi
+    unchanged broken-check
 
     # Hooks see the new pin; one that fails undoes everything, pins/ included.
     fresh

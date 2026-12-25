@@ -1,11 +1,16 @@
 """Diff upstream's Compose file against the service manifest.
 
 compose-drift COMPOSE MANIFEST.json LOCK.json REV
+compose-drift --passthrough COMPOSE PASSTHROUGH.json
 
 Turns the Compose file into JSON in the manifest's shape and prints every
 difference, grouped by service and field. Exits 1 on any drift. Variables
 are resolved with upstream's own defaults (the manifest is written with the
 same defaults), except the image tags, which come from the lock.
+
+With --passthrough, prints PASSTHROUGH.json (service: variable names) again with the names
+COMPOSE has now. A service it does not list stays out, and a listed one that is gone keeps
+its names: both are the diff's to report. rakazo-update writes the file from this.
 """
 
 import json
@@ -234,7 +239,21 @@ def diff_value(path, mine, theirs, report):
     report(f"{path}: the manifest has {show(mine)}, upstream has {show(theirs)}")
 
 
+def passthrough(compose_file, current_file):
+    with open(compose_file) as f:
+        services = yaml.safe_load(f)["services"]
+    with open(current_file) as f:
+        names = json.load(f)
+    for service in names:
+        if service in services:
+            names[service] = environment(services[service].get("environment"), {})[1]
+    print(json.dumps(names, indent=2, sort_keys=True))
+    return 0
+
+
 def main():
+    if sys.argv[1] == "--passthrough":
+        return passthrough(*sys.argv[2:4])
     compose_file, manifest_file, lock_file, rev = sys.argv[1:5]
     with open(compose_file) as f:
         compose = yaml.safe_load(f)

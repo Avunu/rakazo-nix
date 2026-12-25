@@ -4,7 +4,7 @@ description: Install the Rakazo desktop apps and connect your own machine to a s
 nav_title: Desktop
 order: 10
 tags: [desktop, connectors]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 `nixosModules.client` is for the machine you sit at. It works with or without the server
@@ -34,9 +34,9 @@ only.
 
 ## Desktop app
 
-The app is upstream's release AppImage, run in an FHS environment. Its first window asks
-where Rakazo runs: choose **Existing instance** and give your server's HTTPS address. (The
-**This computer** choice is upstream's own Docker Compose install, which this module does
+The app is upstream's release AppImage, run in an FHS environment. A first
+launch opens Rakazo Cloud, upstream's own service: switch the server, choose **Existing
+instance** and give your server's HTTPS address. (The **This computer** choice is upstream's own Docker Compose install, which this module does
 not manage.)
 
 Auto-update is off, since the app cannot replace itself in the Nix store. It moves when

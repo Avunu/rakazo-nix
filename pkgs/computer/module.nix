@@ -169,6 +169,7 @@ in
       etc = {
         "xdg/mimeapps.list".source = "${files}/etc/mimeapps.list";
         "chromium/policies/managed/rakazo-browser.json".source = "${files}/etc/browser-policy.json";
+        "chromium/policies/managed/rakazo-chromium.json".source = "${files}/etc/chromium-policy.json";
       }
       # Each screen gets a copy that Rakazo then writes to. With a mode these are files, not links
       # to the store, so the copy is writable.
