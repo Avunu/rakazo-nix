@@ -4,7 +4,7 @@ description: Keep an upstream checkout and its Nix files in one workspace.
 nav_title: Workspace
 order: 21
 tags: [development, workspace]
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 The workspace is a small git repository that holds the Nix files. The upstream checkout sits
@@ -34,7 +34,7 @@ database and starts the API, worker, web app and sandbox supervisor; it prints t
 | `DATABASE_URL`, `DATABASE_MIGRATION_URL` | Runtime and owner URLs. Both are set in the environment, so upstream's `.env` is not needed; a value in the environment wins over `.env` |
 | `DATA_DIR` | `.devenv/state/rakazo-data`, not `rakazo/data` |
 | Prisma | The schema engine from nixpkgs (`PRISMA_SCHEMA_ENGINE_BINARY`) |
-| Playwright | Browsers from nixpkgs. A check fails when upstream's lock names another Playwright version than nixpkgs carries |
+| Playwright | Browsers from nixpkgs. A check warns when upstream's lock names another Playwright version than nixpkgs carries, and upstream's browser tests then do not find their browsers |
 | Electron | nixpkgs' `electron`, through `ELECTRON_OVERRIDE_DIST_PATH`. Its major version can trail upstream's |
 | `rk-stop` | Stops everything `devenv up` started. The process-compose screen stays open; quit it with F10 |
 | `rk-test-db [command]` | Creates a throwaway database, runs the command with `CI_POSTGRES_URL`, `DATABASE_URL`, `DATABASE_MIGRATION_URL` and `REALTIME_DATABASE_URL` pointing at it, then drops it and the per-file copies upstream's runner makes. Default command: `pnpm test:integration`. Needs `devenv up` running |
