@@ -197,12 +197,6 @@ symlinkJoin {
     recorder
     status
   ];
-  # The Noctalia bar button, for a `path` plugin source at
-  # /run/current-system/sw/share/noctalia-plugins.
-  postBuild = ''
-    mkdir -p $out/share/noctalia-plugins
-    cp -r ${../noctalia-plugins/meeting-recorder} $out/share/noctalia-plugins/meeting-recorder
-  '';
   meta = {
     mainProgram = "meeting-record";
     license = lib.licenses.mit;

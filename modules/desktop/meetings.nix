@@ -98,8 +98,8 @@ in
       default = true;
       description = ''
         Install `meeting-record`, which toggles a recording of the default mic
-        and speakers into the inbox. Needs PipeWire; bind it to a key, or add
-        the Noctalia bar button it ships (see the README).
+        and speakers into the inbox. Needs PipeWire; bind it to a key, or call
+        it from a bar button (`meeting-record-status` gives the state to show).
       '';
     };
 
@@ -120,10 +120,6 @@ in
         inherit (cfg) baseDir;
       }
     );
-    # Only some share/ folders reach /run/current-system/sw by default. This
-    # puts the bar plugin at /run/current-system/sw/share/noctalia-plugins,
-    # where Noctalia's "meetings" plugin source points.
-    environment.pathsToLink = lib.optional cfg.recorder.enable "/share/noctalia-plugins";
 
     # Outside the transcriber's sandbox, which can't reach the desktop on
     # purpose. It only reads the meetings folder, and moves a failed recording
