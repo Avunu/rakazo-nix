@@ -410,16 +410,16 @@
     "rakazo": {
       "flake": false,
       "locked": {
-        "lastModified": 1798180997,
-        "narHash": "sha256-5p6Wme8gS9j5Nqz4aYEE5HZ+GhntgFm4Q4bV7xTHNcw=",
+        "lastModified": 1798438007,
+        "narHash": "sha256-ytOyxmwaTQxnWjTMlH7rqYNZGJg+SAJEYJWMA9CMLWM=",
         "owner": "elie222",
         "repo": "rakazo",
-        "rev": "9f621f134a19f1ce16f2587d5b3194f780a83823",
+        "rev": "d7b1e1975d7b31d2bab0d0b88b03fd5f55587f64",
         "type": "github"
       },
       "original": {
         "owner": "elie222",
-        "ref": "v0.43.0",
+        "ref": "v0.47.0",
         "repo": "rakazo",
         "type": "github"
       }
