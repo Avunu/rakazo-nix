@@ -1,7 +1,7 @@
 {
-  "version": "0.47.0",
+  "version": "0.48.0",
   "appimage": {
-    "hash": "sha256-qXG0QbqHV/IFRB38kwr9tJu/IBovjklAIxJQi7vsLI8="
+    "hash": "sha256-vqUNcCj+Y3iMb+O90L/ntf1vikTFJSl9ZTjcxyj6PMg="
   },
   "cli": {
     "version": "0.1.3",
