@@ -71,6 +71,8 @@ in
           inherit (inputs) nixpkgs;
           inherit (self) nixosModules;
           inherit system;
+          # The VM tests' disks do not fsync on the build host.
+          inherit (pkgs.extend inputs.nix-devops.lib.testDisks.overlay) testers;
           # The same value the modules get, for a test of lib.mkFlake or flakeModules.
           rakazoNix = { inherit inputs self; };
         }
