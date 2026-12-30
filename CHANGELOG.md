@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.0.1](https://github.com/Avunu/rakazo-nix/compare/v3.0.0...v3.0.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** bump the github-actions group with 5 updates ([#56](https://github.com/Avunu/rakazo-nix/issues/56)) ([e008fd8](https://github.com/Avunu/rakazo-nix/commit/e008fd8f4d99f8b41471dd4e8198d4f9b5008788))
+* **deps:** bump the github-actions group with 6 updates ([#49](https://github.com/Avunu/rakazo-nix/issues/49)) ([15b1bb7](https://github.com/Avunu/rakazo-nix/commit/15b1bb76b2d986e6695339023fb21bcf23efd1be))
+* **deps:** bump the github-actions group with 6 updates ([#52](https://github.com/Avunu/rakazo-nix/issues/52)) ([60b30f6](https://github.com/Avunu/rakazo-nix/commit/60b30f61c1ce982e571624dbed71111ee5b4f8bf))
+* **deps:** move the upstream pin to Rakazo v0.47.0 ([#48](https://github.com/Avunu/rakazo-nix/issues/48)) ([a785fd1](https://github.com/Avunu/rakazo-nix/commit/a785fd11f2987d999b3e9ace921765dafb21ec18))
+* **deps:** move the upstream pin to Rakazo v0.48.0 ([#53](https://github.com/Avunu/rakazo-nix/issues/53)) ([8bbe878](https://github.com/Avunu/rakazo-nix/commit/8bbe87847e8ef23f276cca334058be353f03960d))
+
+
+### Performance Improvements
+
+* **tests:** do not fsync the disks of VM tests ([#51](https://github.com/Avunu/rakazo-nix/issues/51)) ([6b7dd70](https://github.com/Avunu/rakazo-nix/commit/6b7dd70a197e1dce7d4eb808573afc647f03e419))
+
 ## [3.0.0](https://github.com/Avunu/rakazo-nix/compare/v2.0.0...v3.0.0) (2026-12-25)
 
 
