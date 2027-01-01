@@ -38,15 +38,18 @@
   };
 
   # Nix takes a nixConfig only from the flake it is run on, never from an input's, so this names
-  # nix-devops's cache too, which this repository builds on. Both are public.
+  # nix-devops's cache too, which this repository builds on, and devenv's, which has the tools
+  # its shells are made with. All are public.
   nixConfig = {
     extra-substituters = [
       "https://cache.avunu.io/rakazo-nix"
       "https://cache.avunu.io/nix-devops"
+      "https://devenv.cachix.org"
     ];
     extra-trusted-public-keys = [
       "rakazo-nix-1:h7jUJ9CKPLIIM2Nxu/1dWVzXRx7s9fahAbPB1OnJd6c="
       "nix-devops-1:yB/UIHsKLQXLTkDUo+pIbsDj1R9gpKsjqVpR7ZHu1gE="
+      "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
     ];
   };
 
