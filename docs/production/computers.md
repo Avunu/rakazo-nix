@@ -65,8 +65,8 @@ harness maps host uid and gid 1000 to the instance's 1000 with `raw.idmap` inste
 
 `pkgs/computer` is a NixOS system made of two things:
 
-- Avunu's development machine, from [nixos-common](https://github.com/Avunu/nixos-common): Nix with
-  flakes, the public caches of odoo-nix, frappe-nix, nix-devops, rakazo-nix, wordpress-nix and
+- Avunu's development machine, from [nixos-common](https://github.com/Avunu/nixos-common):
+  Determinate Nix, the public caches of odoo-nix, frappe-nix, nix-devops, rakazo-nix, wordpress-nix and
   devenv, direnv with nix-direnv, devenv, git, gh, Node, Python, and nix-ld with the libraries
   that downloaded toolchains and browsers need.
 - What Rakazo needs: its scripts, from the same pinned source as the server, so the two always
@@ -90,7 +90,10 @@ not used, so add it with `computers.incus.modules`:
 ```
 
 These apply to every bot, since Rakazo uses one image for all, and the host then builds the image
-itself. A bot can also run a tool on its own, with `nix shell nixpkgs#go`.
+itself. The machine that builds it should trust Determinate's cache, `https://install.determinate.systems`,
+or it compiles Determinate Nix, which cache.nixos.org does not have. This repository's `flake.nix` and the
+workspace template name it, with its key, for whoever builds from them. For NixOS' own Nix in the
+computers instead, add `nixosCommon.nix.determinate.enable = false;` to these modules. A bot can also run a tool on its own, with `nix shell nixpkgs#go`.
 
 **Updates** come with the server. A newer rakazo-nix brings a newer computer, and the next
 computer that starts uses it. There is nothing to update inside one, because a computer is
@@ -226,7 +229,7 @@ next computer. `tests/incus-computers.nix` shows that with a 100 MiB file and a 
 | `incus-computers` | A VM with the whole stack and the module's Incus: a person signs up and starts a bot's computer through the API; upstream's provider code runs a command in it with the restricted certificate; the screen port answers; a venv, a symlink, an empty folder and a 100 MiB file survive sleep and wake; the computer cannot reach private, tailnet, link-local or host addresses (and can with the ACL removed). A computer's older images are dropped, an operator's own kept |
 | `computer-boot` | The computer's image alone, in an Incus with the settings Rakazo gives an instance: nothing fails to start, the desktop and browser answer, and a bot, as uid 1000, uses Nix (a binary cache, a build, PostgreSQL) and runs a program that was not built for NixOS |
 | `incus-nspawn` | The same scenario with the stack and its Incus inside a systemd-nspawn container configured as above |
-| `incus-userns` | The same scenario again, in a container with a user namespace and a delegated dataset, as [above](#in-a-user-namespace-with-zfs). Then: a computer is a clone with a disk limit; the container's root tries for other datasets (mounted ones and a replica nobody has mounted), the pool, its own quota, the kernel's settings, the host's store and Nix daemon, and a computer's root does the same, and nothing of the host's has changed; the quota holds; computers from before a restart, a reboot or a kill are swept; and an empty dataset, as on a machine the server never ran on, is filled again |
+| `incus-userns` | The same scenario again, in a container with a user namespace and a delegated dataset, as [above](#in-a-user-namespace-with-zfs). Then: a computer is a clone with a disk limit; the container's root tries for other datasets (mounted ones and a replica nobody has mounted), the pool, its own quota, the kernel's settings, the host's store and Nix daemon, and a computer's root does the same, and nothing of the host's has changed; the quota holds; computers from before a restart, a reboot or a kill are swept, and one that goes in the middle of a DNS query does not hold up the restart; and an empty dataset, as on a machine the server never ran on, is filled again |
 
 They need no network. The scenarios with upstream's published image, fetched by the digest in
 `image-lock.json`:

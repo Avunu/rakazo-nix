@@ -194,6 +194,12 @@ with subtest("the dataset's quota is a wall, and the container lives through it"
     )
     sh(f"umount /run/fill; zfs destroy {DATASET}/fill")
     host.succeed(f"zfs set quota=8G {DATASET}")
+    # An Incus that had something to write meanwhile tries again about now, and can crash at it
+    # (UvWriterSubmit, in libraft). systemd starts it again, and the computers run on.
+    host.succeed("sleep 5")
+    host.wait_until_succeeds(
+        inside(f"incus list --project {PROJECT} --format json"), timeout=120
+    )
 
 
 # The session, where a restart of the container does not take it.
@@ -227,7 +233,17 @@ def works_again(why):
 
 
 with subtest("a restart sweeps the computer that was running, and keeps the image"):
-    assert len(instances()) == 1
+    [running] = instances()
+    # In the middle of a DNS query over TCP: dnsmasq has a process for it, which SIGTERM does
+    # not end. Left to itself it holds up the stop until systemd kills the container.
+    lookup = (
+        "exec 3<>/dev/tcp/$(ip -4 route show default | cut -d' ' -f3)/53; sleep 900"
+    )
+    sh(
+        f"incus exec {running['name']} --project {PROJECT} --"
+        f" systemd-run --unit=lookup /run/current-system/sw/bin/bash -lc {shlex.quote(lookup)}"
+    )
+    host.wait_until_succeeds(inside("test $(pgrep -cx dnsmasq) -ge 2"), timeout=60)
     images = sh(f"zfs list -H -o name -r {DATASET}/pool/images")
     host.succeed("systemctl stop container@rakazo", timeout=900)
     # stopped, it has left nothing mounted or delegated
