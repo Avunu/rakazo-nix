@@ -102,6 +102,9 @@ in
       # that only nesting makes mountable.
       settings.sandbox = false;
     };
+    # Determinate's daemon waits for its makers' servers as it stops, 10 s without the internet,
+    # and has nothing to lose: the computer goes with it.
+    systemd.services.nix-daemon.serviceConfig.TimeoutStopSec = 2;
     programs.direnv.angrr.enable = false;
 
     users = {

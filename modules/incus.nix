@@ -755,6 +755,31 @@ in
         };
       })
 
+      {
+        # Incus leaves its dnsmasq running, which has a process for each DNS query over TCP. One
+        # whose computer went in the middle of a query waits for it, and SIGTERM does not end
+        # it: the system, or the container Rakazo is in, then takes 90 s more to stop.
+        systemd.services.rakazo-incus-leftovers = {
+          description = "End what Incus leaves running, as the system stops";
+          wantedBy = [ "multi-user.target" ];
+          # Started before Incus, so stopped after it.
+          before = [ "incus.service" ];
+          restartIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.coreutils}/bin/true";
+          };
+          # Only as the system stops: at any other time the computers need it.
+          preStop = ''
+            left=/sys/fs/cgroup/system.slice/incus.service/cgroup.kill
+            if [ "$(systemctl is-system-running)" = stopping ] && [ -e "$left" ]; then
+              echo 1 > "$left"
+            fi
+          '';
+        };
+      }
+
       (lib.mkIf onZfs {
         systemd.services.incus.path = [ zfs ];
         systemd.services.rakazo-incus-storage = {
