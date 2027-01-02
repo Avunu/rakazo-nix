@@ -236,7 +236,9 @@ with subtest("a restart sweeps the computer that was running, and keeps the imag
     [running] = instances()
     # In the middle of a DNS query over TCP: dnsmasq has a process for it, which SIGTERM does
     # not end. Left to itself it holds up the stop until systemd kills the container.
-    lookup = "exec 3<>/dev/tcp/$(ip -4 route show default | cut -d' ' -f3)/53; sleep 900"
+    lookup = (
+        "exec 3<>/dev/tcp/$(ip -4 route show default | cut -d' ' -f3)/53; sleep 900"
+    )
     sh(
         f"incus exec {running['name']} --project {PROJECT} --"
         f" systemd-run --unit=lookup /run/current-system/sw/bin/bash -lc {shlex.quote(lookup)}"
