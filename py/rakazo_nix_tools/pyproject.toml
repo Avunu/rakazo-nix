@@ -7,7 +7,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "rakazo-nix-tools"
-version = "3.0.1"
+version = "3.0.2"
 description = "rakazo-nix's repository tools: the commit and pull request policy"
 readme = "README.md"
 requires-python = ">=3.11"

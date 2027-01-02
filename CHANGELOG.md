@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.2](https://github.com/Avunu/rakazo-nix/compare/v3.0.1...v3.0.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **flake:** name devenv's binary cache ([#60](https://github.com/Avunu/rakazo-nix/issues/60)) ([2a58a4a](https://github.com/Avunu/rakazo-nix/commit/2a58a4ab3f896373e241d23936e71456a3760c0f))
+
 ## [3.0.1](https://github.com/Avunu/rakazo-nix/compare/v3.0.0...v3.0.1) (2026-12-30)
 
 
